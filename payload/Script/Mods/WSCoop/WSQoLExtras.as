@@ -253,13 +253,14 @@ class UWSQoLExtras : UScriptWorldSubsystem
         }
         const int At = Parent.GetChildIndex(Secondary);
         UPanelSlot NewSlot = WSQoL::InsertAfter(Parent, Secondary, Column);
+        Modal.WSAddExtra(Column); // taken out again when the dialog is reused
         UVerticalBoxSlot V = Cast<UVerticalBoxSlot>(NewSlot);
         if (V != nullptr)
         {
             V.SetPadding(FMargin(0, 14, 0, 6));
             V.SetHorizontalAlignment(EHorizontalAlignment::HAlign_Center);
         }
-        WSCoop::Info(f"Split dialog: {Stack.GetItemTag()} x{Size} (in {Parent.Class.GetName()} at {At + 1})");
+        WSCoop::Info(f"Split dialog: {Stack.GetItemTag()} x{Size} (in {Parent.Class.GetName()} at {At + 1}, {Modal.GetName()}, {Parent.GetChildrenCount()} rows)");
 
         Modal.OnConfirmClickedDelegate.AddUFunction(this, n"SplitConfirmed");
         Modal.OnCancelClickedDelegate.AddUFunction(this, n"SplitCancelled");
@@ -900,7 +901,39 @@ class UWSQoLExtras : UScriptWorldSubsystem
             const int Left = IsValid(TestSplitStack) ? TestSplitStack.GetStackSize() : -1;
             const int GrabbedSize = Grabbed != nullptr ? Grabbed.GetStackSize() : 0;
             WSCoop::Info(f"SPLITTEST result: stack {TestSplitBefore} -> {Left}, grabbed {GrabbedSize}");
+            TestStage = 3;
+            TestClock = 20;
+            return;
+        }
+        if (bSplit && TestStage == 3 && TestClock >= 22)
+        {
+            // Open it again on the same stack: the reused dialog must hold one slider row, not two.
+            TestStage = 4;
+            TestClock = 20;
+            UInventoryWidget Widget = HUD.Widget_PlayerInventory;
+            if (Widget == nullptr || !IsValid(TestSplitStack) || !OpenSplit(Widget, TestSplitStack))
+            {
+                WSCoop::Info("SPLITTEST second FAIL could not open");
+                TestStage = -1;
+            }
+            return;
+        }
+        if (bSplit && TestStage == 4 && TestClock >= 24)
+        {
             TestStage = -1;
+            UWidget Secondary = IsValid(SplitModal) ? SplitModal.WSSecondaryText() : nullptr;
+            UPanelWidget Parent = Secondary != nullptr ? Secondary.GetParent() : nullptr;
+            int Sliders = 0;
+            if (Parent != nullptr)
+            {
+                for (int i = 0; i < Parent.GetChildrenCount(); i++)
+                {
+                    if (Cast<UVerticalBox>(Parent.GetChildAt(i)) != nullptr)
+                        Sliders++;
+                }
+            }
+            const int Extras = SplitModal != nullptr ? SplitModal.WSExtraCount() : -1;
+            WSCoop::Info(f"SPLITTEST second open: {Sliders} box rows, {Extras} extras");
             return;
         }
         if (bCompare && TestStage == 0)

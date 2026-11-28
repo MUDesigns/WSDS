@@ -1,15 +1,52 @@
 {
  "path": "UserInterface/FrontEnd/MainMenu/StartGame/Modal/ConfirmModalWidget.as",
  "vanilla": "2579CD3CBF53860274F56EBF29D4D48898D9DFB7ECE71E731221DEC5CA88C1B4",
- "patched": "EE83C87BB6D6345D508C2B8E693F032AF5DC2E800D16EB306D6F32CE27869764",
+ "patched": "AB9ADCCB878B0BD23012E3B0985FA5653DE843A77395DB3380731523D65EC156",
  "hunks": [
   {
    "at": 65,
    "remove": [],
    "add": [
+    "    // [WSCoop] The HUD keeps closed dialogs and hands the same one out again, so what the last user added\r\n",
+    "    // (extra widgets, button handlers, texts) is dropped before the next one sets it up.\r\n",
+    "    private TArray<UWidget> WSExtraWidgets;\r\n",
+    "    private bool bWSCustomTexts = false;\r\n",
+    "\r\n",
+    "    void WSAddExtra(UWidget Widget)\r\n",
+    "    {\r\n",
+    "        WSExtraWidgets.Add(Widget);\r\n",
+    "    }\r\n",
+    "\r\n",
+    "    void WSReset()\r\n",
+    "    {\r\n",
+    "        OnConfirmClickedDelegate.Clear();\r\n",
+    "        OnCancelClickedDelegate.Clear();\r\n",
+    "        for (UWidget Extra : WSExtraWidgets)\r\n",
+    "        {\r\n",
+    "            if (Extra != nullptr)\r\n",
+    "                Extra.RemoveFromParent();\r\n",
+    "        }\r\n",
+    "        WSExtraWidgets.Empty();\r\n",
+    "        if (bWSCustomTexts)\r\n",
+    "        {\r\n",
+    "            bWSCustomTexts = false;\r\n",
+    "            Text_Main.SetText(MainText);\r\n",
+    "            Text_Secondary.SetText(SecondaryText);\r\n",
+    "            Button_Cancel.SetText(CancelButtonText);\r\n",
+    "            Button_Confirm.SetText(ConfirmButtonText);\r\n",
+    "        }\r\n",
+    "    }\r\n",
+    "\r\n",
+    "    int WSExtraCount() const\r\n",
+    "    {\r\n",
+    "        return WSExtraWidgets.Num();\r\n",
+    "    }\r\n",
+    "\r\n",
     "    // [WSCoop] Reuse the generic modal with other texts (luminary reset).\r\n",
     "    void WSSetTexts(const FText& InMain, const FText& InSecondary, const FText& InConfirm, const FText& InCancel)\r\n",
     "    {\r\n",
+    "        WSReset();\r\n",
+    "        bWSCustomTexts = true;\r\n",
     "        Text_Main.SetText(InMain);\r\n",
     "        Text_Secondary.SetText(InSecondary);\r\n",
     "        Button_Confirm.SetText(InConfirm);\r\n",
@@ -22,6 +59,20 @@
     "        return Text_Secondary;\r\n",
     "    }\r\n",
     "\r\n"
+   ]
+  },
+  {
+   "at": 77,
+   "remove": [],
+   "add": [
+    "        WSReset(); // [WSCoop]\r\n"
+   ]
+  },
+  {
+   "at": 88,
+   "remove": [],
+   "add": [
+    "        WSReset(); // [WSCoop]\r\n"
    ]
   }
  ]
