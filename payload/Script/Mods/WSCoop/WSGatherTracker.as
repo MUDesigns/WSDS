@@ -3,8 +3,10 @@
 // A "Track Gatherables" button at the bottom right of the world map opens a list of the kinds of gatherables
 // seen around you (trees, rocks, ores, flowers, satchels...), named after what they give. Pick the ones you
 // want: the nearest few of each tracked kind are shown on the compass with the item's icon, name and distance.
-// Only gatherables this game has loaded can be found (the world streams in a few hundred metres around you), and
-// ones you have already gathered (still regrowing for you) are skipped. The choice is saved on this PC.
+// Every kind of gatherable in the game is listed (read from the game's gatherable blueprints the first time the list
+// opens), but only gatherables this game has loaded can be shown on the compass (the world streams in a few hundred
+// metres around you), and ones you have already gathered (still regrowing for you) are skipped. The choice is saved
+// on this PC.
 
 UCLASS()
 class UWSGatherTrackerSave : USaveGame
@@ -88,7 +90,151 @@ namespace WSGatherTracker
     bool IsNoiseWord(const FString& Word)
     {
         const FString L = Word.ToLower();
-        return Word.Len() == 1 || L == "bp" || L == "harvestable" || L == "small" || L == "large" || L == "medium" || L == "big" || L == "huge" || L == "tiny" || L == "var" || L == "variant";
+        return Word.Len() == 1 || L == "bp" || L == "harvestable" || L == "small" || L == "large" || L == "medium" || L == "big" || L == "huge" || L == "tiny" || L == "var" || L == "variant"
+            || L == "child" || L == "planted" || L == "green" || L == "no" || L == "leaf";
+    }
+
+    // The game's gatherable blueprints (pickups, trees, stumps, shrubs, deposits). Every kind is listed from these,
+    // also ones never seen yet. A path that no longer exists after a game update is skipped.
+    TArray<FString> ClassPackages()
+    {
+        TArray<FString> Out;
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/MineralDeposits/BP_MineralDeposit_Copper");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/MineralDeposits/BP_MineralDeposit_Copper_Desert_Child");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/MineralDeposits/BP_MineralDeposit_Gold");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/MineralDeposits/BP_MineralDeposit_Gold_Desert_Child");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/MineralDeposits/BP_MineralDeposit_Iron");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/MineralDeposits/BP_MineralDeposit_Iron_Desert_Child");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/MineralDeposits/BP_MineralDeposit_Luxarite");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/MineralDeposits/BP_MineralDeposit_Luxarite_Desert_Child");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/MineralDeposits/BP_MineralDeposit_Noxarite");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/MineralDeposits/BP_MineralDeposit_Noxarite_Desert_Child");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/MineralDeposits/BP_MineralDeposit_Silver");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/MineralDeposits/BP_MineralDeposit_Silver_Desert_Child");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Shrubs/BP_Shrub_Pine");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Shrubs/BP_Shrub_Pine_02");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Shrubs/BP_Shrub_Pine_03");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Shrubs/BP_Shrub_Pine_04");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Shrubs/BP_Shrub_Pine_05");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Birch/BP_Tree_Birch");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Birch/BP_Tree_Birch_02");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Birch/BP_Tree_Birch_03");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Birch/BP_Tree_Birch_04");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Birch/BP_Tree_Birch_05");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Birch/BP_Tree_Birch_06");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Birch/BP_Tree_Birch_07");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Birch/BP_Tree_Birch_08");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Birch/BP_Tree_Birch_09");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Birch/BP_Tree_Birch_10");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Birch/BP_Tree_Birch_Desert_Green_Large");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Birch/BP_Tree_Birch_Desert_Green_Medium");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Birch/BP_Tree_Birch_Desert_Green_Small");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Birch/BP_Tree_Birch_Small");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Birch/BP_Tree_Birch_Small_Planted");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Birch/BP_Tree_Birch_Spirit");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Burnt/BP_Tree_Burnt_01");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Burnt/BP_Tree_Burnt_02");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Burnt/BP_Tree_Burnt_03");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Burnt/BP_Tree_Burnt_04");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Burnt/BP_Tree_Burnt_05");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Burnt/BP_Tree_Burnt_06");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Desert_Acacia/BP_Tree_Desert_Acacia_01_Large_a");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Desert_Acacia/BP_Tree_Desert_Acacia_01_Medium_a");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Desert_Acacia/BP_Tree_Desert_Acacia_01_Small_a");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Desert_Acacia/BP_Tree_Desert_Acacia_NoLeaf_01_Large_a");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Desert_Acacia/BP_Tree_Desert_Acacia_NoLeaf_01_Medium_a");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Desert_Acacia/BP_Tree_Desert_Acacia_NoLeaf_01_Small_a");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Desert_Pine/BP_Tree_Desert_Pine_01_Large_a");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Desert_Pine/BP_Tree_Desert_Pine_01_Large_b");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Desert_Pine/BP_Tree_Desert_Pine_01_Medium_a");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Desert_Pine/BP_Tree_Desert_Pine_01_Small_a");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Desert_Tree/BP_Tree_Desert_01");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Desert_Tree/BP_Tree_Desert_02");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Magic/BP_Tree_Aldertree");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Oak/BP_Tree_Oak_02");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Oak/BP_Tree_Oak_03");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Oak/BP_Tree_Oak_04");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Oak/BP_Tree_Oak_05");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Oak/BP_Tree_Oak_06");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Oak/BP_Tree_Oak_Medium_a");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Oak/BP_Tree_Oak_Small_a");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Pine/BP_Tree_Pine_02");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Pine/BP_Tree_Pine_03");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Pine/BP_Tree_Pine_04");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Pine/BP_Tree_Pine_05");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Pine/BP_Tree_Pine_06");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Pine/BP_Tree_Pine_07");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Pine/BP_Tree_Pine_08");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Pine/BP_Tree_Pine_09");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Pine/BP_Tree_Pine_10");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Pine/BP_Tree_Pine_Large_a");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Pine/BP_Tree_Pine_Large_b");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Pine/BP_Tree_Pine_Medium_a");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Pine/BP_Tree_Pine_Small_a");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Pine/BP_Tree_Pine_Small_a_Planted");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Spruce/BP_Tree_Spruce");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Spruce/BP_Tree_Spruce_02");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Spruce/BP_Tree_Spruce_03");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Spruce/BP_Tree_Spruce_04");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Spruce/BP_Tree_Spruce_05");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Spruce/BP_Tree_Spruce_06");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Spruce/BP_Tree_Spruce_07");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Spruce/BP_Tree_Spruce_08");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Spruce/BP_Tree_Spruce_09");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Spruce/BP_Tree_Spruce_10");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Stumps/BP_TreeStump_Oak");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Stumps/BP_TreeStump_Oak_Big");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Stumps/BP_TreeStump_Pine");
+        Out.Add("/Game/Gameplay/Gathering/ResourceNodes/Trees/Stumps/BP_Treelog");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_AlderglowHornMushroom");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_AzurebloomFlower");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_BaneOfTheMatriarch");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Beehive");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Beeswax");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Berries");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_BerryBush");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Branch");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_CinderBloomFlower");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Clay");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Cloudberry");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_CloudberryBush");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Clover");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_CottonFlower");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_DenMushroom");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Driftwood");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_EtherealPlumeFlower");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_FaeBush");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_FaeFruit");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Flower_01");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Flower_02");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Flower_03");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Flower_04");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Flower_05");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_FrenRootsFlower");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_HideweaveMossFlower");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_LotusShard");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_LotusShard1");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Money");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Mushroom_Tall");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_OreLuxarite");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_OreNoxarite");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Ore_Stone");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_QueenBeeInsect");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_SandPile");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Shimmerdust");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_SirensKelpFlower");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_SmallRockOre");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_SweetFruitSeeds");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Tolroot");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_VerdantBloomFlower");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_WispfireMushroom");
+        Out.Add("/Game/Gameplay/Harvestables/BP_Harvestable_Yarn");
+        Out.Add("/Game/Gameplay/Harvestables/BP_SpellbladeHilt");
+        Out.Add("/Game/Gameplay/Harvestables/BP_WandShaft");
+        Out.Add("/Game/Gameplay/Harvestables/POIs/BP_Harvestable_WitchSatchel1");
+        Out.Add("/Game/Gameplay/Harvestables/POIs/BP_Harvestable_WitchSatchel2");
+        Out.Add("/Game/Gameplay/Harvestables/POIs/BP_Harvestable_WitchSatchel3");
+        return Out;
     }
 
     // A readable name for a gatherable class, with size variants merged:
@@ -104,6 +250,9 @@ namespace WSGatherTracker
         }
         if (W.Num() == 0)
             return ClassName;
+        // Desert variants give the same as the others ("Copper Deposit", "Pine Tree"); a plain desert tree keeps it.
+        if (W.Num() > 2)
+            W.Remove("Desert");
         // The category comes first in class names and last in English.
         FString Category;
         if (W.Num() >= 3 && W[0] == "Tree" && W[1] == "Stump")
@@ -118,7 +267,7 @@ namespace WSGatherTracker
             W.RemoveAt(0);
             W.RemoveAt(0);
         }
-        else if (W.Num() >= 2 && (W[0] == "Tree" || W[0] == "Bush" || W[0] == "Rock" || W[0] == "Ore" || W[0] == "Flower" || W[0] == "Crystal"))
+        else if (W.Num() >= 2 && (W[0] == "Tree" || W[0] == "Bush" || W[0] == "Shrub" || W[0] == "Rock" || W[0] == "Ore" || W[0] == "Flower" || W[0] == "Crystal"))
         {
             Category = W[0];
             W.RemoveAt(0);
@@ -238,13 +387,20 @@ class UWSGatherTracker : UScriptWorldSubsystem
     // stumps and deposits after themselves ("Birch Tree", "Copper Deposit"), with what they give.
     FString KindOf(AActor Node, ULootComponent Loot)
     {
+        return KindOfClass(Node.Class, Loot);
+    }
+
+    private bool bNoSave = false;
+
+    FString KindOfClass(UClass NodeClass, ULootComponent Loot)
+    {
         FString Key;
-        if (ClassKinds.Find(Node.Class, Key))
+        if (ClassKinds.Find(NodeClass, Key))
             return Key;
         FWSGatherKind Kind;
         Kind.ItemTag = GivesOf(Loot);
         const UItemDefinition Item = Kind.ItemTag.IsValid() ? UItemSubsystem::GetItemDefinition(Kind.ItemTag) : nullptr;
-        const bool bFixedPickup = Node.IsA(AHarvestableActor) && Loot != nullptr && Loot.ItemTable.Num() > 0 && Item != nullptr;
+        const bool bFixedPickup = NodeClass.IsChildOf(AHarvestableActor) && Loot != nullptr && Loot.ItemTable.Num() > 0 && Item != nullptr;
         if (bFixedPickup)
         {
             Kind.Name = Item.DisplayName.ToString();
@@ -252,19 +408,78 @@ class UWSGatherTracker : UScriptWorldSubsystem
         }
         else
         {
-            Kind.Name = WSGatherTracker::PrettyClassName(Node.Class.GetName().ToString());
+            Kind.Name = WSGatherTracker::PrettyClassName(NodeClass.GetName().ToString());
             Kind.Key = f"kind:{Kind.Name}";
             if (Item != nullptr)
                 Kind.Gives = Item.DisplayName.ToString();
         }
-        ClassKinds.Add(Node.Class, Kind.Key);
+        ClassKinds.Add(NodeClass, Kind.Key);
         FWSGatherKind Old;
         if (!Kinds.Find(Kind.Key, Old) || Old.Name != Kind.Name || Old.Gives != Kind.Gives)
         {
+            // Keep the counts of a kind already listed.
+            Kind.Nearby = Old.Nearby;
+            Kind.Nearest = Old.Nearest;
             Kinds.Add(Kind.Key, Kind);
-            Save();
+            if (!bNoSave)
+                Save();
         }
         return Kind.Key;
+    }
+
+    // Lists every kind of gatherable in the game, from the blueprints' defaults (once, when the list first opens).
+    private bool bAllKinds = false;
+
+    void AddAllKinds()
+    {
+        if (bAllKinds)
+            return;
+        bAllKinds = true;
+        int Classes = 0;
+        bNoSave = true;
+        TSet<FString> Current;
+        for (const FString& PackagePath : WSGatherTracker::ClassPackages())
+        {
+            FString Folder;
+            FString AssetName;
+            if (!PackagePath.Split("/", Folder, AssetName, ESearchCase::CaseSensitive, ESearchDir::FromEnd))
+                continue;
+            UClass NodeClass = Cast<UClass>(LoadObject(UClass, f"{PackagePath}.{AssetName}_C"));
+            if (NodeClass == nullptr)
+                continue;
+            ULootComponent Loot = nullptr;
+            AHarvestableActor Pickup = Cast<AHarvestableActor>(NodeClass.DefaultObject);
+            AResourceNode Resource = Cast<AResourceNode>(NodeClass.DefaultObject);
+            if (Pickup != nullptr)
+                Loot = Pickup.LootComponent;
+            else if (Resource != nullptr)
+                Loot = Resource.LootComponent;
+            else
+                continue;
+            Classes++;
+            Current.Add(KindOfClass(NodeClass, Loot));
+        }
+        bNoSave = false;
+        // Kinds saved under an older name that no gatherable has any more (unless tracked).
+        TArray<FString> Stale;
+        for (auto Pair : Kinds)
+        {
+            if (!Current.Contains(Pair.Key) && !Tracked.Contains(Pair.Key))
+            {
+                bool bSeen = false;
+                for (auto CK : ClassKinds)
+                {
+                    if (CK.Value == Pair.Key)
+                        bSeen = true;
+                }
+                if (!bSeen)
+                    Stale.Add(Pair.Key);
+            }
+        }
+        for (const FString& Key : Stale)
+            Kinds.Remove(Key);
+        Save();
+        WSCoop::Info(f"Gather tracker: listed {Kinds.Num()} kinds from {Classes} gatherable classes ({Stale.Num()} old names dropped)");
     }
 
     // Can be gathered right now (not gathered and regrowing, for this player).
@@ -333,6 +548,7 @@ class UWSGatherTracker : UScriptWorldSubsystem
         if (!bDumped && System::ParseParam(System::GetCommandLine(), "WSGatherDump"))
         {
             bDumped = true;
+            AddAllKinds();
             for (auto Pair : ClassKinds)
                 WSCoop::Info(f"GATHERDUMP {Pair.Key.GetName()} -> {Pair.Value} '{Kinds[Pair.Value].Name}' gives '{Kinds[Pair.Value].Gives}' nearby={Kinds[Pair.Value].Nearby}");
         }
@@ -647,6 +863,7 @@ class UWSGatherTracker : UScriptWorldSubsystem
             return;
         }
         Dialog.SetVisibility(ESlateVisibility::Visible);
+        AddAllKinds();
         FillDialog();
         bDialogDirty = false;
         WSCoop::Info(f"Gather tracker: dialog opened ({Kinds.Num()} kinds known)");
@@ -678,7 +895,7 @@ class UWSGatherTracker : UScriptWorldSubsystem
             Dialog.SetVisibility(ESlateVisibility::Collapsed);
     }
 
-    // Rows: tracked first, then the kinds found nearby (nearest first), then the rest seen before (A-Z).
+    // Rows: tracked first, then the kinds found nearby (nearest first), then the rest (A-Z).
     private void FillDialog()
     {
         if (DialogRows == nullptr || !IsValid(DialogRows) || !IsDialogOpen())
@@ -703,7 +920,7 @@ class UWSGatherTracker : UScriptWorldSubsystem
         }
         if (Order.Num() == 0)
         {
-            DialogRows.AddChildToVerticalBox(MakeText(DialogRows, "Nothing gatherable is loaded around you yet."));
+            DialogRows.AddChildToVerticalBox(MakeText(DialogRows, "No gatherables found."));
             return;
         }
         for (const FWSGatherKind& Kind : Order)

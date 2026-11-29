@@ -192,8 +192,8 @@ world, not once per player.
   * Food and potion buffs of 15 seconds or more show under the compass with the time left (orange in the last
     30 seconds).
 * Gatherable tracker (`WSGatherTracker.as`, client side): **Track Gatherables** at the bottom right of the world map
-  lists the kinds of gatherables seen around you (trees, stumps, deposits, flowers, satchels...) with what they
-  give and how many are nearby. Pick any number of them: the nearest 3 of each are shown on the compass with
+  lists every kind of gatherable in the game (trees, stumps, deposits, flowers, roots, mushrooms, satchels...) with
+  what they give and how many are nearby. Pick any number of them: the nearest 3 of each are shown on the compass with
   the item's icon, name and distance. Only gatherables loaded around you are found, and ones you have already
   gathered are skipped. The choice is saved on your PC.
 * Sleep through the night (`WSSleep.as`), quick stack (`WSQuickStack.as`), and the player list: hold **P** to see
