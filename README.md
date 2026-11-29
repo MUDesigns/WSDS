@@ -193,9 +193,12 @@ world, not once per player.
     30 seconds).
 * Gatherable tracker (`WSGatherTracker.as`, client side): **Track Gatherables** at the bottom right of the world map
   lists every kind of gatherable in the game (trees, stumps, deposits, flowers, roots, mushrooms, satchels...) with
-  what they give and how many are nearby. Pick any number of them: the nearest 3 of each are shown on the compass with
-  the item's icon, name and distance. Only gatherables loaded around you are found, and ones you have already
-  gathered are skipped. The choice is saved on your PC.
+  what they give and how many are nearby. Pick any number of them: the nearest of each are shown on the compass with
+  the item's icon, name and distance, and ones you have already gathered are skipped. The choice is saved on your PC.
+  On a WSDS server the compass finds them anywhere on the map: WSDS downloads the position of every gatherable
+  (from a survey of the whole map, published on wsdsmaps.com) into `ServerData/Saved/WSDS/gatherables.txt` every
+  12 hours, and players' games ask the server for the nearest ones (`WSGatherData.as`). Elsewhere (or while the
+  download fails) only gatherables loaded around you (a few hundred metres) are found.
 * Sleep through the night (`WSSleep.as`), quick stack (`WSQuickStack.as`), and the player list: hold **P** to see
   everyone online with level, health, ping, distance and direction, and who is down or asleep (`WSPlayerList.as`).
 * Joining with a big character: the game re-sends all six action-slot input bindings as separate reliable

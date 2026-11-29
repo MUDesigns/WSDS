@@ -4,9 +4,10 @@
 // seen around you (trees, rocks, ores, flowers, satchels...), named after what they give. Pick the ones you
 // want: the nearest few of each tracked kind are shown on the compass with the item's icon, name and distance.
 // Every kind of gatherable in the game is listed (read from the game's gatherable blueprints the first time the list
-// opens), but only gatherables this game has loaded can be shown on the compass (the world streams in a few hundred
-// metres around you), and ones you have already gathered (still regrowing for you) are skipped. The choice is saved
-// on this PC.
+// opens). The compass shows the nearest of each tracked kind: on a server with the map's gatherable positions (WSDS
+// downloads them from wsdsmaps.com, see WSGatherData) anywhere on the map, otherwise among the gatherables this game
+// has loaded (a few hundred metres around you). Ones you have already gathered (still regrowing for you) are
+// skipped. The choice is saved on this PC.
 
 UCLASS()
 class UWSGatherTrackerSave : USaveGame
@@ -31,7 +32,7 @@ struct FWSGatherKind
 
 struct FWSGatherIcon
 {
-    AActor Node;
+    FString Id; // the gatherable's actor name (the same on the server and in every game)
     FString Key;
     UCompassIconWidget Icon;
     bool bSeen = false;
@@ -56,7 +57,18 @@ namespace WSGatherTracker
 {
     const FString SaveSlot = "WSGatherTracker";
     const int PerKind = 3;
+    // The 2nd and 3rd nearest of a kind are shown only within this distance (cm).
+    const float ExtraWithin = 30000;
     const FLinearColor TrackColor = FLinearColor(0.45, 1.0, 0.55, 1);
+
+    // 35000 (cm) -> "350 m", 123000 -> "1.2 km"
+    FString Distance(float Cm)
+    {
+        const float M = Cm / 100.0;
+        if (M < 1000)
+            return f"{Math::RoundToInt(M)} m";
+        return f"{M / 1000.0:.1} km";
+    }
 
     bool IsUpper(int C) { return C >= 65 && C <= 90; }
     bool IsLower(int C) { return C >= 97 && C <= 122; }
@@ -307,6 +319,14 @@ class UWSGatherTracker : UScriptWorldSubsystem
     private bool bDialogDirty = false;
     private bool bDumped = false;
 
+    // Positions from the server (nearest of each tracked kind anywhere on the map).
+    private TArray<FWSGatherPoint> Remote;
+    private bool bServerHasData = false;
+    private bool bAnswered = false;
+    private float QueryClock = 100;
+    private bool bQueryNow = true;
+    private TMap<FString, float> FarNearest;
+
     bool IsDialogOpen() const
     {
         return Dialog != nullptr && IsValid(Dialog) && Dialog.IsVisible();
@@ -343,6 +363,9 @@ class UWSGatherTracker : UScriptWorldSubsystem
                 }
             }
         }
+        QueryClock += DeltaTime;
+        if (Tracked.Num() > 0 && (bQueryNow || QueryClock >= 3.0))
+            Query();
         ScanClock += DeltaTime;
         LabelClock += DeltaTime;
         if (ScanClock >= 1.0)
@@ -355,6 +378,46 @@ class UWSGatherTracker : UScriptWorldSubsystem
             LabelClock = 0;
             RefreshLabels();
         }
+    }
+
+    // ---- positions from the server ----
+
+    private void Query()
+    {
+        // Every 3 s (the nearest ones change as you move); a server without positions is asked again rarely.
+        if (bAnswered && !bServerHasData && QueryClock < 60.0 && !bQueryNow)
+            return;
+        QueryClock = 0;
+        bQueryNow = false;
+        APlayerController PC = Gameplay::GetPlayerController(0);
+        if (PC == nullptr)
+            return;
+        if (System::IsServer())
+        {
+            WSGatherData::ServerQuery(PC, Tracked);
+            return;
+        }
+        UWSIdentityComponent Channel = WSIdentity::GetComponent(PC);
+        if (Channel != nullptr)
+            Channel.WSServerGatherQuery(Tracked);
+    }
+
+    void ReceivePoints(const TArray<FWSGatherPoint>& Points, bool bHasData)
+    {
+        if (!bAnswered || bHasData != bServerHasData)
+        {
+            const FString Has = bHasData ? "has" : "has no";
+            WSCoop::Info(f"Gather tracker: the server {Has} map positions ({Points.Num()} sent)");
+        }
+        bAnswered = true;
+        bServerHasData = bHasData;
+        Remote = Points;
+        ScanClock = 1.0; // update the compass right away
+    }
+
+    bool UsesServerPositions() const
+    {
+        return bServerHasData;
     }
 
     // ---- what is around ----
@@ -427,6 +490,30 @@ class UWSGatherTracker : UScriptWorldSubsystem
         return Kind.Key;
     }
 
+    // "key|name|gives|item tag" for every kind (map survey / wsdsmaps.com).
+    TArray<FString> KindTable() const
+    {
+        TArray<FString> Out;
+        for (auto Pair : Kinds)
+        {
+            const FString Tag = Pair.Value.ItemTag.IsValid() ? Pair.Value.ItemTag.ToString() : "";
+            const FString CleanName = Pair.Value.Name.Replace("|", "/");
+            const FString CleanGives = Pair.Value.Gives.Replace("|", "/");
+            Out.Add(f"{Pair.Key}|{CleanName}|{CleanGives}|{Tag}");
+        }
+        return Out;
+    }
+
+    // The kind key of a gatherable class without saving anything (map survey on the server).
+    FString KindKeyFor(UClass NodeClass, ULootComponent Loot)
+    {
+        const bool bWas = bNoSave;
+        bNoSave = true;
+        const FString Key = KindOfClass(NodeClass, Loot);
+        bNoSave = bWas;
+        return Key;
+    }
+
     // Lists every kind of gatherable in the game, from the blueprints' defaults (once, when the list first opens).
     private bool bAllKinds = false;
 
@@ -478,7 +565,8 @@ class UWSGatherTracker : UScriptWorldSubsystem
         }
         for (const FString& Key : Stale)
             Kinds.Remove(Key);
-        Save();
+        if (!System::IsDedicatedServer() && !WSDS::IsHeadlessHost())
+            Save();
         WSCoop::Info(f"Gather tracker: listed {Kinds.Num()} kinds from {Classes} gatherable classes ({Stale.Num()} old names dropped)");
     }
 
@@ -500,9 +588,11 @@ class UWSGatherTracker : UScriptWorldSubsystem
         TMap<FString, int> Counts;
         TMap<FString, float> Nearest;
         // Nearest available node(s) of each tracked kind.
-        TArray<AActor> Best;
+        TArray<FString> BestId;
+        TArray<FVector> BestLoc;
         TArray<float> BestDistance;
         TArray<FString> BestKey;
+        TSet<FString> LoadedNames;
 
         TArray<AActor> Nodes;
         TArray<AHarvestableActor> Pickups;
@@ -521,6 +611,8 @@ class UWSGatherTracker : UScriptWorldSubsystem
                 continue;
             ULootComponent Loot = Cast<ULootComponent>(Node.GetComponentByClass(ULootComponent));
             const FString Key = KindOf(Node, Loot);
+            const FString NodeName = Node.GetName().ToString();
+            LoadedNames.Add(NodeName);
             if (!IsAvailable(Node))
                 continue;
             const float D = Node.GetActorLocation().Distance(Here);
@@ -530,10 +622,27 @@ class UWSGatherTracker : UScriptWorldSubsystem
                 Nearest.Add(Key, D);
             if (Tracked.Contains(Key))
             {
-                Best.Add(Node);
+                BestId.Add(NodeName);
+                BestLoc.Add(Node.GetActorLocation());
                 BestDistance.Add(D);
                 BestKey.Add(Key);
             }
+        }
+        // The server's positions: ones this game has loaded are judged by what it sees (above), the rest count as
+        // available (the server already left out pickups this player gathered).
+        FarNearest.Empty();
+        for (const FWSGatherPoint& P : Remote)
+        {
+            if (!Tracked.Contains(P.Key) || LoadedNames.Contains(P.Id))
+                continue;
+            const float D = float(P.Location.Distance(Here));
+            BestId.Add(P.Id);
+            BestLoc.Add(P.Location);
+            BestDistance.Add(D);
+            BestKey.Add(P.Key);
+            float Old = -1;
+            if (!FarNearest.Find(P.Key, Old) || D < Old)
+                FarNearest.Add(P.Key, D);
         }
         for (auto& Pair : Kinds)
         {
@@ -554,27 +663,32 @@ class UWSGatherTracker : UScriptWorldSubsystem
         }
 
         // Keep the nearest PerKind of each tracked kind.
-        TArray<AActor> Show;
+        TArray<FString> ShowId;
+        TArray<FVector> ShowLoc;
         TArray<FString> ShowKey;
         for (const FString& Key : Tracked)
         {
             for (int Pick = 0; Pick < WSGatherTracker::PerKind; Pick++)
             {
                 int BestIndex = -1;
-                for (int i = 0; i < Best.Num(); i++)
+                for (int i = 0; i < BestId.Num(); i++)
                 {
-                    if (BestKey[i] != Key || Show.Contains(Best[i]))
+                    if (BestKey[i] != Key || ShowId.Contains(BestId[i]))
                         continue;
                     if (BestIndex < 0 || BestDistance[i] < BestDistance[BestIndex])
                         BestIndex = i;
                 }
                 if (BestIndex < 0)
                     break;
-                Show.Add(Best[BestIndex]);
+                // Far away the next ones point the same way: only the nearest, unless they are close too.
+                if (Pick > 0 && BestDistance[BestIndex] > WSGatherTracker::ExtraWithin)
+                    break;
+                ShowId.Add(BestId[BestIndex]);
+                ShowLoc.Add(BestLoc[BestIndex]);
                 ShowKey.Add(Key);
             }
         }
-        SyncIcons(Show, ShowKey);
+        SyncIcons(ShowId, ShowLoc, ShowKey);
         if (IsDialogOpen())
             UpdateRowStates();
 
@@ -584,7 +698,7 @@ class UWSGatherTracker : UScriptWorldSubsystem
         {
             for (auto Pair : Kinds)
             {
-                if (Pair.Value.Name.Contains(TestTrack) && Pair.Value.Nearby > 0)
+                if (Pair.Value.Name.Contains(TestTrack) && (Pair.Value.Nearby > 0 || bAllKinds))
                 {
                     bTestTracked = true;
                     SetTracked(Pair.Key, true);
@@ -594,7 +708,12 @@ class UWSGatherTracker : UScriptWorldSubsystem
             }
         }
         if (bTestTracked && System::ParseParam(System::GetCommandLine(), "WSGatherDump"))
-            WSCoop::Info(f"GATHERTEST compass icons={Icons.Num()}");
+        {
+            FString Where;
+            for (int i = 0; i < ShowId.Num(); i++)
+                Where += f" {ShowId[i]}@{WSGatherTracker::Distance(float(ShowLoc[i].Distance(Here)))}";
+            WSCoop::Info(f"GATHERTEST compass icons={Icons.Num()} remote={Remote.Num()}:{Where}");
+        }
     }
 
     private bool bTestTracked = false;
@@ -602,7 +721,7 @@ class UWSGatherTracker : UScriptWorldSubsystem
 
     // ---- compass ----
 
-    private void SyncIcons(const TArray<AActor>& Show, const TArray<FString>& ShowKey)
+    private void SyncIcons(const TArray<FString>& Show, const TArray<FVector>& ShowLoc, const TArray<FString>& ShowKey)
     {
         UWSMapMarkerView View = WSMapMarkers::View();
         APlayerController PC = Gameplay::GetPlayerController(0);
@@ -616,7 +735,7 @@ class UWSGatherTracker : UScriptWorldSubsystem
             int Index = -1;
             for (int i = 0; i < Icons.Num(); i++)
             {
-                if (Icons[i].Node == Show[s])
+                if (Icons[i].Id == Show[s])
                 {
                     Index = i;
                     break;
@@ -625,16 +744,16 @@ class UWSGatherTracker : UScriptWorldSubsystem
             if (Index < 0)
             {
                 FWSGatherIcon NewIcon;
-                NewIcon.Node = Show[s];
+                NewIcon.Id = Show[s];
                 NewIcon.Key = ShowKey[s];
-                NewIcon.Icon = View.MakeCompassIcon(View.MarkerIconClass, Show[s].GetActorLocation(), PC, HUD);
+                NewIcon.Icon = View.MakeCompassIcon(View.MarkerIconClass, ShowLoc[s], PC, HUD);
                 Icons.Add(NewIcon);
                 Index = Icons.Num() - 1;
             }
             Icons[Index].bSeen = true;
             if (Icons[Index].Icon != nullptr)
             {
-                Icons[Index].Icon.WSSetTargetLocation(Show[s].GetActorLocation() + FVector(0, 0, 100));
+                Icons[Index].Icon.WSSetTargetLocation(ShowLoc[s] + FVector(0, 0, 100));
                 View.ColorCompassIcon(Icons[Index].Icon, WSGatherTracker::TrackColor, IconTexture(ShowKey[s]));
             }
         }
@@ -691,6 +810,7 @@ class UWSGatherTracker : UScriptWorldSubsystem
             Tracked.Add(Key);
         WSCoop::Info(f"Gather tracker: {Tracked.Num()} kind(s) tracked");
         Save();
+        bQueryNow = true;
         ScanClock = 1.0; // update the compass right away
         bDialogDirty = true;
     }
@@ -929,7 +1049,10 @@ class UWSGatherTracker : UScriptWorldSubsystem
 
     private FString StateTextFor(const FWSGatherKind& Kind) const
     {
-        const FString Count = Kind.Nearby > 0 ? f"{Kind.Nearby} nearby" : "none nearby";
+        FString Count = Kind.Nearby > 0 ? f"{Kind.Nearby} nearby" : "none nearby";
+        float Far = -1;
+        if (Kind.Nearby == 0 && FarNearest.Find(Kind.Key, Far))
+            Count = f"nearest {WSGatherTracker::Distance(Far)}";
         return Tracked.Contains(Kind.Key) ? f"Tracking - {Count}" : Count;
     }
 

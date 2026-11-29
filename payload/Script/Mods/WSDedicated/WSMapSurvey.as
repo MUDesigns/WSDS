@@ -1,8 +1,10 @@
 // WitchspireDedicatedServer - developer tools that produce the static data for wsdsmaps.com.
 //
 // Server: admin command `mapsurvey <stepCm>` walks the host's viewpoint over the island so every part of the
-// world streams in once, and logs each chest, satchel and landmark:
+// world streams in once, and logs each chest, satchel, gatherable and landmark:
 //     [WSDS-CATALOG] <kind>|<actorName>|<x>|<y>|<z>|<className>|<displayName>
+// Gatherables are logged as kind "gather" with the gatherable tracker's kind key as the display name (they load
+// only within ~350-550 m of the viewpoint on a server, so keep the step at 300 m or less).
 // Client: started with -WSExportMap=<dir>, a rendering game writes the world map texture to <dir>/worldmap.png
 // and logs the map bounds:
 //     [WSDS-MAPINFO] {"upperLeft":[x,y],"levelSize":[w,h],"texture":[W,H]}
@@ -100,9 +102,11 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
         {
             if (Area.Num() == 4)
                 break; // an explicit area is surveyed on its own
-            for (int dx = -1; dx <= 1; dx++)
+            // Underground areas (through portals) are not under any island point: survey more around them.
+            const int R = L.Z < -100000 ? 3 : 1;
+            for (int dx = -R; dx <= R; dx++)
             {
-                for (int dy = -1; dy <= 1; dy++)
+                for (int dy = -R; dy <= R; dy++)
                 {
                     const FVector P = L + FVector(dx * StepCm, dy * StepCm, 0);
                     bool bClose = false;
@@ -134,9 +138,18 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
             if (Beacon != nullptr)
                 Beacon.DestroyActor();
             Beacon = nullptr;
-            WSAdmin::Result(true, "mapsurvey", f"{Found} actors");
+            UWSGatherTracker Tracker = UWSGatherTracker::Get();
+            if (Tracker != nullptr)
+            {
+                for (const FString& Line : Tracker.KindTable())
+                    Log(n"WSDS", f"[WSDS-GATHERKIND] {Line}");
+            }
+            WSAdmin::Result(true, "mapsurvey", f"{Found} actors, {GatherFound} gatherables");
             return;
         }
+        // The world streams in 3D: stand at the height of gatherables already seen around this spot (trees load
+        // from ~400 m away, so the ground height is usually known), else the nearest landmark's.
+        Points[PointIndex] = AtGroundHeight(Points[PointIndex]);
         // A headless host's own viewpoint does not stream the world; the game's teleport preload beacon does.
         if (Beacon == nullptr)
             Beacon = Cast<ATeleportPreloadBeacon>(SpawnActor(ATeleportPreloadBeacon, Points[PointIndex], FRotator::ZeroRotator));
@@ -208,7 +221,7 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
         const bool bReady = PointTime >= 1.0 && Loading::CheckPartition(this, Points[PointIndex]);
         if ((bReady && StableChecks >= 2) || PointTime >= 25.0)
         {
-            Log(n"WSDS", f"[WSDS-SURVEYPT] {PointIndex} loaded={Count} maxDist={int(MaxDist)} t={PointTime:.1}");
+            Log(n"WSDS", f"[WSDS-SURVEYPT] {PointIndex} loaded={Count} maxDist={int(MaxDist)} t={PointTime:.1} gather={GatherFound}");
             NextPoint();
         }
     }
@@ -238,10 +251,17 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
         GetAllActorsOfClass(Harvestables);
         for (AHarvestableActor A : Harvestables)
         {
-            if (!A.Class.GetName().ToString().Contains("Satchel"))
-                continue;
             Loaded++;
-            Note("satchel", A);
+            if (A.Class.GetName().ToString().Contains("Satchel"))
+                Note("satchel", A);
+            NoteGather(A, A.LootComponent);
+        }
+        TArray<AResourceNode> Resources;
+        GetAllActorsOfClass(Resources);
+        for (AResourceNode A : Resources)
+        {
+            Loaded++;
+            NoteGather(A, A.LootComponent);
         }
         return Loaded;
     }
@@ -257,6 +277,59 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
         Found++;
         FString ClassName = A.Class.GetName().ToString();
         LogCatalog(Kind, ActorName, A.GetActorLocation(), ClassName, ClassName.Replace("BP_", "").Replace("_C", ""));
+    }
+
+    private TSet<FString> SeenGather;
+    int GatherFound = 0;
+
+    // Height of the gatherables seen, per 100 m cell (2D), for placing the next survey points.
+    private TMap<int64, float> CellHeight;
+    const float HeightCell = 10000;
+
+    private int64 CellOf(float X, float Y) const
+    {
+        const int64 IX = int64(Math::FloorToInt(X / HeightCell)) + 100000;
+        const int64 IY = int64(Math::FloorToInt(Y / HeightCell)) + 100000;
+        return IX * 1000000 + IY;
+    }
+
+    private FVector AtGroundHeight(FVector P) const
+    {
+        if (P.Z < -100000)
+            return P; // underground clusters keep their landmark's height
+        float Best = -1;
+        float Z = 0;
+        for (int dx = -2; dx <= 2; dx++)
+        {
+            for (int dy = -2; dy <= 2; dy++)
+            {
+                float H = 0;
+                if (!CellHeight.Find(CellOf(float(P.X) + dx * HeightCell, float(P.Y) + dy * HeightCell), H))
+                    continue;
+                const float D = float(dx * dx + dy * dy);
+                if (Best < 0 || D < Best)
+                {
+                    Best = D;
+                    Z = H;
+                }
+            }
+        }
+        return Best < 0 ? P : FVector(P.X, P.Y, Z + 500);
+    }
+
+    private void NoteGather(AActor A, ULootComponent Loot)
+    {
+        const FString ActorName = A.GetName().ToString();
+        if (SeenGather.Contains(ActorName))
+            return;
+        SeenGather.Add(ActorName);
+        GatherFound++;
+        const FVector L = A.GetActorLocation();
+        if (L.Z > -100000)
+            CellHeight.Add(CellOf(float(L.X), float(L.Y)), float(L.Z));
+        UWSGatherTracker Tracker = UWSGatherTracker::Get();
+        const FString Key = Tracker != nullptr ? Tracker.KindKeyFor(A.Class, Loot) : "";
+        LogCatalog("gather", ActorName, A.GetActorLocation(), A.Class.GetName().ToString(), Key);
     }
 
     private void LogCatalog(const FString& Kind, const FString& Id, FVector L, const FString& ClassName, const FString& DisplayName)

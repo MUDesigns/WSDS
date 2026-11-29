@@ -15,6 +15,7 @@
 
 mod access;
 mod backups;
+mod gatherdata;
 mod listing;
 mod livemap;
 mod restarts;
@@ -39,7 +40,7 @@ const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
 // The game server runs above normal priority: started by the background service (Task Scheduler's
 // default is below normal) or next to a game on the same PC, it otherwise gets only leftover CPU and hitches.
 const SERVER_CREATION_FLAGS: u32 = CREATE_NO_WINDOW | ABOVE_NORMAL_PRIORITY_CLASS;
-const VERSION: &str = "0.0.57";
+const VERSION: &str = "0.0.58";
 const WITCHSPIRE_APP_ID: &str = "2679100";
 
 // ================================================================ paths & config
@@ -1774,6 +1775,10 @@ fn run_headless(shared: Shared) {
         let (sink, s) = (sink.clone(), shared.clone());
         thread::spawn(move || listing::run(sink, s));
     }
+    {
+        let (sink, s) = (sink.clone(), shared.clone());
+        thread::spawn(move || gatherdata::run(sink, s));
+    }
     let _ = start_server(sink.clone(), shared.clone());
     // Mirror WSDS messages to a file so problems are visible without a window.
     let cfg = load_config(&shared.paths);
@@ -1862,6 +1867,10 @@ fn main() {
                 {
                     let (sink, s) = (sink.clone(), shared.clone());
                     thread::spawn(move || listing::run(sink, s));
+                }
+                {
+                    let (sink, s) = (sink.clone(), shared.clone());
+                    thread::spawn(move || gatherdata::run(sink, s));
                 }
                 {
                     let (sink, s) = (sink.clone(), shared.clone());

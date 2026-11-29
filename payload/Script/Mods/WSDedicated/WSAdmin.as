@@ -247,7 +247,7 @@ namespace WSAdmin
             return;
         }
         // Developer tools (map survey, test fixtures) only on servers started with -WSDevTools.
-        if ((Cmd == "mapsurvey" || Cmd.StartsWith("maptest")) && !System::ParseParam(System::GetCommandLine(), "WSDevTools"))
+        if ((Cmd == "mapsurvey" || Cmd == "gatherkinds" || Cmd.StartsWith("maptest")) && !System::ParseParam(System::GetCommandLine(), "WSDevTools"))
         {
             Result(false, Cmd, "developer command - start the server with -WSDevTools to use it");
             return;
@@ -275,6 +275,25 @@ namespace WSAdmin
             if (Host.GetControlledPawn() != nullptr)
                 Host.GetControlledPawn().SetActorLocation(Where);
             Result(true, Cmd, f"host viewpoint moved to {Where}");
+        }
+        else if (Cmd == "gatherreload")
+        {
+            // WSDS downloaded new gatherable positions (see WSGatherData).
+            UWSGatherDataSubsystem Data = UWSGatherDataSubsystem::Get();
+            const int Points = Data != nullptr ? Data.Load() : 0;
+            Result(Points > 0, Cmd, f"{Points} gatherable positions");
+        }
+        else if (Cmd == "gatherkinds")
+        {
+            // Developer: logs the gatherable tracker's kind table for wsdsmaps.com (build_catalog.py).
+            UWSGatherTracker Tracker = UWSGatherTracker::Get();
+            if (Tracker != nullptr)
+            {
+                Tracker.AddAllKinds();
+                for (const FString& KindLine : Tracker.KindTable())
+                    Log(n"WSDS", f"[WSDS-GATHERKIND] {KindLine}");
+            }
+            Result(Tracker != nullptr, Cmd, "kinds logged");
         }
         else if (Cmd == "mapsurvey")
         {
