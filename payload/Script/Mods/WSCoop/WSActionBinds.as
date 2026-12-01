@@ -42,12 +42,51 @@ namespace WSActionBinds
             return;
         Comp.UnbindInputFromAbility(Tag);
     }
+
+    // The same for the selected hotbar slot (UHotbarComponent.ClientSetSelectedSlot): the game re-sent it on every
+    // inventory change, one reliable message each, which alone overflowed the connection for a player whose
+    // character loads with a full bag. False when the player's game already has that slot selected.
+    bool ShouldSendHotbarSlot(UActorComponent Hotbar, int Slot)
+    {
+        if (!System::IsServer() || Hotbar == nullptr)
+            return true;
+        APawn Pawn = Cast<APawn>(Hotbar.Owner);
+        if (Pawn == nullptr || Pawn.IsLocallyControlled())
+            return true; // the host's own character: no network message
+        UWSActionBindCache C = Cache();
+        return C == nullptr || C.HotbarChanges(Hotbar, Slot);
+    }
+
+    // Server: the player's game reported its selected slot (ServerSetSelectedSlot).
+    void NoteHotbarSlot(UActorComponent Hotbar, int Slot)
+    {
+        UWSActionBindCache C = Cache();
+        if (System::IsServer() && C != nullptr && Hotbar != nullptr)
+            C.HotbarSlots.Add(Hotbar, Slot);
+    }
 }
 
 UCLASS()
 class UWSActionBindCache : UScriptWorldSubsystem
 {
     private TMap<UObject, FWSSlotBinds> Slots;
+    TMap<UObject, int> HotbarSlots;
+    int HotbarSent = 0;
+    int HotbarSkipped = 0;
+
+    // True when the player's game doesn't have Slot selected on this hotbar yet (and records that it will).
+    bool HotbarChanges(UObject Hotbar, int Slot)
+    {
+        int Known = -100;
+        if (HotbarSlots.Find(Hotbar, Known) && Known == Slot)
+        {
+            HotbarSkipped++;
+            return false;
+        }
+        HotbarSlots.Add(Hotbar, Slot);
+        HotbarSent++;
+        return true;
+    }
     private float Clock = 0;
     int Sent = 0;
     int Skipped = 0;
@@ -94,9 +133,19 @@ class UWSActionBindCache : UScriptWorldSubsystem
         }
         for (UObject Key : Gone)
             Slots.Remove(Key);
-        if (Skipped > 0)
-            WSCoop::Info(f"Action bindings: {Sent} sent, {Skipped} repeats skipped");
+        TArray<UObject> GoneHotbars;
+        for (auto Pair : HotbarSlots)
+        {
+            if (!IsValid(Pair.Key))
+                GoneHotbars.Add(Pair.Key);
+        }
+        for (UObject Key : GoneHotbars)
+            HotbarSlots.Remove(Key);
+        if (Skipped > 0 || HotbarSkipped > 0)
+            WSCoop::Info(f"Action bindings: {Sent} sent, {Skipped} repeats skipped; hotbar slot: {HotbarSent} sent, {HotbarSkipped} repeats skipped");
         Sent = 0;
         Skipped = 0;
+        HotbarSent = 0;
+        HotbarSkipped = 0;
     }
 };

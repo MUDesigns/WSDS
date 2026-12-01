@@ -1,6 +1,6 @@
 [package]
 name = "wscoop-installer"
-version = "0.0.60"
+version = "0.0.61"
 edition = "2021"
 
 [features]

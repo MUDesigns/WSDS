@@ -1,0 +1,26 @@
+{
+ "path": "Gameplay/Inventory/HotbarComponent.as",
+ "vanilla": "51D81606F41D2FE4E364C3B6D4F015311908F1F5CAEA2208E4636D6EF4BE590B",
+ "patched": "D231F2EB1C6B4E98EE6643C265270E7F0966C60CE60AD0BA07EB62D521A9F9D2",
+ "hunks": [
+  {
+   "at": 204,
+   "remove": [
+    "            ClientSetSelectedSlot(Slot, bPlaySound);\r\n"
+   ],
+   "add": [
+    "            // [WSCoop] Only real changes go to the player's game: every inventory change re-sent the same slot as a\r\n",
+    "            // reliable message, and loading a big inventory overflowed the connection (see WSActionBinds.as).\r\n",
+    "            if (WSActionBinds::ShouldSendHotbarSlot(this, Slot))\r\n",
+    "                ClientSetSelectedSlot(Slot, bPlaySound);\r\n"
+   ]
+  },
+  {
+   "at": 230,
+   "remove": [],
+   "add": [
+    "        WSActionBinds::NoteHotbarSlot(this, Slot); // [WSCoop] the player's game has this slot selected now\r\n"
+   ]
+  }
+ ]
+}
