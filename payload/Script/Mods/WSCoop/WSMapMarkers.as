@@ -216,6 +216,8 @@ namespace WSMapMarkers
     // From UPlayerPingAbility.ExecutePin on the server: the game's own ping happened.
     void OnVanillaPing(APlayerCharacter Player, AActor Target, FVector Location)
     {
+        if (System::IsServer() && Player != nullptr)
+            WSChat::OnPing(Player, Target, Location); // a line in the chat box
         if (!System::IsServer() || Player == nullptr || !PingsEnabled())
             return;
         UWSMarkerServer Server = UWSMarkerServer::Get();

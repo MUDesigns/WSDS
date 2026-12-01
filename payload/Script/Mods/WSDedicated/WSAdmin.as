@@ -453,6 +453,7 @@ namespace WSAdmin
         else if ((Cmd == "broadcast" || Cmd == "say") && Args.Num() >= 2)
         {
             Admin.Broadcast(JoinFrom(Args, 1));
+            WSChat::Post(WSChat::KindServer, "Server", WSChat::Clean(JoinFrom(Args, 1)));
             Result(true, Cmd, "message sent");
         }
         else if (Cmd == "broadcasttitle" && Args.Num() >= 3)

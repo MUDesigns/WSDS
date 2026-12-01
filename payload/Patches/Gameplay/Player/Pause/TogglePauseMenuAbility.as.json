@@ -1,0 +1,20 @@
+{
+ "path": "Gameplay/Player/Pause/TogglePauseMenuAbility.as",
+ "vanilla": "C465D21FEEF601620E691C7F8D3D295AD05E7ACD16F3901652FD2551FDD8E58A",
+ "patched": "4B4EC74C35644F13C0F68CDBB0D36E1300B9B0A80786960E8A2D98670446A384",
+ "hunks": [
+  {
+   "at": 15,
+   "remove": [],
+   "add": [
+    "        // [WSCoop] Esc while typing in the chat closes the chat line instead of opening the pause menu.\r\n",
+    "        if (WSChat::ConsumeEscape())\r\n",
+    "        {\r\n",
+    "            EndAbility();\r\n",
+    "            return;\r\n",
+    "        }\r\n",
+    "\r\n"
+   ]
+  }
+ ]
+}

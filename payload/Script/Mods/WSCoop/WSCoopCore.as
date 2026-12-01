@@ -422,6 +422,30 @@ class AWSCoopManager : AGameManager
     UPROPERTY(Replicated, Transient)
     bool bFamiliarSalvageEnabled = false;
 
+    // Chat (see WSChat): the last lines, oldest first. Not saved.
+    UPROPERTY(Replicated, Transient)
+    TArray<FWSChatLine> ChatLines;
+
+    UPROPERTY(Replicated, Transient)
+    bool bChatEnabled = false;
+
+    int NextChatId = 1;
+
+    void AddChatLine(int Kind, const FString& Who, const FString& Text, FVector Location)
+    {
+        FWSChatLine Line;
+        Line.Id = NextChatId;
+        NextChatId++;
+        Line.Kind = Kind;
+        Line.Name = Who;
+        Line.Text = Text;
+        Line.Location = Location;
+        ChatLines.Add(Line);
+        while (ChatLines.Num() > WSChat::KeepLines)
+            ChatLines.RemoveAt(0);
+        ForceNetUpdate();
+    }
+
     // ---- map markers ----
 
     // Index of a player's marker with that id, -1 if none.

@@ -303,6 +303,13 @@ class UWSIdentityComponent : UHercActorComponent
         WSAppearance::ServerHandle(Cast<APlayerController>(Owner), Op);
     }
 
+    // 0.0.60: global chat (see WSChat). Named to sort after WSClientVersionMismatch.
+    UFUNCTION(Server)
+    void WSServerChat(FString Text)
+    {
+        WSChat::ServerSay(Cast<APlayerController>(Owner), Text);
+    }
+
     // Why the server is about to disconnect this game (shown on the main menu).
     UFUNCTION(Client)
     void WSClientKickReason(FString Reason)
