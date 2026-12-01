@@ -163,6 +163,36 @@ class UWSMenuSubsystem : UScriptWorldSubsystem
         if (Label != nullptr)
             Label.SetText(FText::FromString("Join Dedicated Server"));
         JoinButton.SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+        WSUILayout::Track(JoinButton, "main menu join button", "button");
+        if (System::ParseParam(System::GetCommandLine(), "WSTestHost"))
+            System::SetTimer(this, n"WSDevHost", 6.0, false);
+    }
+
+    // Developer test (-WSTestHost): host a world from this game (a listen server with a local player, like
+    // single player or hosting co-op) in the save slot "WSTestHost", without the menus.
+    UFUNCTION()
+    private void WSDevHost()
+    {
+        USaveSubsystem SaveSubsystem = USaveSubsystem::Get();
+        if (SaveSubsystem == nullptr)
+            return;
+        const FString Slot = "WSTestHost";
+        const bool bExisting = SaveSubsystem.GetSaveSlots().Contains(Slot);
+        SaveSubsystem.SetSlotName(Slot, "WS Test Host");
+        USaveGameSlot SlotInfo = SaveSubsystem.GetCurrentSaveGameSlot();
+        FString Level = "L_StarterIsland";
+        if (SlotInfo != nullptr)
+        {
+            if (!bExisting || SlotInfo.Level.IsNone())
+            {
+                SlotInfo.SlotInfo.Level = FName(Level);
+                SlotInfo.Difficulty = EGameDifficulty(1);
+                SlotInfo.DifficultySettings.Empty();
+            }
+            Level = SlotInfo.Level.ToString();
+        }
+        WSDS::Info(f"TESTHOST hosting slot '{Slot}' (existing={bExisting}) level {Level} as a listen server");
+        Gameplay::OpenLevel(FName(Level), true, "listen");
     }
 
     UFUNCTION()
@@ -303,6 +333,7 @@ class UWSMenuSubsystem : UScriptWorldSubsystem
                     LabelRow.SetPadding(FMargin(0, 14, 0, 4));
             }
             Stack.AddChild(PasswordBox);
+            WSUILayout::Track(Stack, "join dialog port and password", "button");
 
             PortSlot.ClearHeightOverride();
             PortSlot.ClearWidthOverride();

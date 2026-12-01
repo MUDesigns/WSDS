@@ -1,6 +1,6 @@
 // WitchspireCoopOverhaul - quick stack to nearby chests.
 //
-// A "Quick Stack" button next to the inventory's "Sort Inventory" button moves every item in the player's bag (not the hotbar) into the
+// A "Quick Stack" button under the inventory's bag grid moves every item in the player's bag (not the hotbar) into the
 // chests within 15 m that already hold the same kind of item. The game has its own sort and, for an open chest,
 // "store similar"; this does the same for every chest around without opening them. Setting: Coop.QuickStack.
 
@@ -99,7 +99,7 @@ namespace WSQuickStack
     }
 }
 
-// Client: puts a Quick Stack button next to the sort button of the player's inventory.
+// Client: puts a Quick Stack button under the bag grid of the player's inventory.
 UCLASS()
 class UWSQuickStackView : UScriptWorldSubsystem
 {
@@ -142,18 +142,17 @@ class UWSQuickStackView : UScriptWorldSubsystem
     {
         Attached = Inventory;
         UHercButtonBase Sort = Inventory.Button_SortInventory;
-        if (Sort == nullptr || Sort.GetParent() == nullptr)
+        if (Sort == nullptr)
             return;
-        // The sort button sits in single-child boxes (a scale box); go up to the panel that holds several things.
-        UWidget Anchor = Sort;
-        UPanelWidget Parent = Sort.GetParent();
-        while (Parent != nullptr && Cast<UContentWidget>(Parent) != nullptr && Parent.GetParent() != nullptr)
+        // A row of its own right under the bag grid: the corner with the sort button is shared with the game's buff
+        // icons, and a button placed beside it there overlapped it.
+        UWidget Bag = Inventory.GetWidgetFromName(n"Inventory_Overlay");
+        UVerticalBox Column = Bag != nullptr ? Cast<UVerticalBox>(Bag.GetParent()) : nullptr;
+        if (Column == nullptr)
         {
-            Anchor = Parent;
-            Parent = Parent.GetParent();
-        }
-        if (Parent == nullptr)
+            WSCoop::Info("Quick stack: the inventory has no place for the button");
             return;
+        }
         APlayerController PC = Gameplay::GetPlayerController(0);
         Button = Cast<UHercButtonBase>(WidgetBlueprint::CreateWidget(Sort.Class, PC));
         if (Button == nullptr)
@@ -161,48 +160,29 @@ class UWSQuickStackView : UScriptWorldSubsystem
 
         // A scale box like the sort button's, so both are the same size.
         UWidget Added = Button;
-        UScaleBox SortScale = Cast<UScaleBox>(Anchor);
+        UScaleBox SortScale = Cast<UScaleBox>(Sort.GetParent());
         if (SortScale != nullptr)
         {
-            UScaleBox Scale = NewObject(Parent, UScaleBox);
+            UScaleBox Scale = NewObject(Column, UScaleBox);
             Scale.SetStretch(SortScale.Stretch);
             Scale.SetStretchDirection(SortScale.StretchDirection);
             Scale.SetUserSpecifiedScale(SortScale.UserSpecifiedScale);
             Scale.SetContent(Button);
             Added = Scale;
         }
-        UPanelSlot NewSlot = Parent.AddChild(Added);
-        const float Shift = Anchor.GetDesiredSize().X + 10.0;
-        UHorizontalBoxSlot AnchorH = Cast<UHorizontalBoxSlot>(Anchor.Slot);
-        UHorizontalBoxSlot NewH = Cast<UHorizontalBoxSlot>(NewSlot);
-        if (AnchorH != nullptr && NewH != nullptr)
+        UVerticalBoxSlot NewSlot = Cast<UVerticalBoxSlot>(WSQoL::InsertAfter(Column, Bag, Added));
+        if (NewSlot != nullptr)
         {
-            NewH.SetPadding(FMargin(AnchorH.Padding.Left + 6, AnchorH.Padding.Top, AnchorH.Padding.Right, AnchorH.Padding.Bottom));
-            NewH.SetHorizontalAlignment(AnchorH.HorizontalAlignment);
-            NewH.SetVerticalAlignment(AnchorH.VerticalAlignment);
-        }
-        UOverlaySlot AnchorO = Cast<UOverlaySlot>(Anchor.Slot);
-        UOverlaySlot NewO = Cast<UOverlaySlot>(NewSlot);
-        if (AnchorO != nullptr && NewO != nullptr)
-        {
-            NewO.SetHorizontalAlignment(AnchorO.HorizontalAlignment);
-            NewO.SetVerticalAlignment(AnchorO.VerticalAlignment);
-            NewO.SetPadding(FMargin(AnchorO.Padding.Left, AnchorO.Padding.Top, AnchorO.Padding.Right + Shift, AnchorO.Padding.Bottom));
-        }
-        UCanvasPanelSlot AnchorC = Cast<UCanvasPanelSlot>(Anchor.Slot);
-        UCanvasPanelSlot NewC = Cast<UCanvasPanelSlot>(NewSlot);
-        if (AnchorC != nullptr && NewC != nullptr)
-        {
-            NewC.SetAnchors(AnchorC.GetAnchors());
-            NewC.SetAlignment(AnchorC.GetAlignment());
-            NewC.SetAutoSize(true);
-            NewC.SetPosition(AnchorC.GetPosition() - FVector2D(Shift, 0));
-            NewC.SetZOrder(AnchorC.GetZOrder());
+            // Left: the column reaches under the hotbar on the right.
+            NewSlot.SetHorizontalAlignment(EHorizontalAlignment::HAlign_Left);
+            NewSlot.SetPadding(FMargin(16, 8, 0, 0)); // in line with the bag grid
         }
         SetLabel();
+        WSUILayout::CopyButtonLook(Button, Sort);
         Button.SetToolTipText(FText::FromString("Move items from your bag (not the hotbar) into chests within 15 m that already hold the same kind of item"));
         Button.OnButtonBaseClicked.AddUFunction(this, n"OnClicked");
-        WSCoop::Info(f"Quick stack: button added next to the sort button (in {Parent.Class.GetName()} '{Parent.GetName()}', anchor {Anchor.Class.GetName()})");
+        WSUILayout::Track(Button, "quick stack button", "button");
+        WSCoop::Info("Quick stack: button added under the bag");
         if (System::ParseParam(System::GetCommandLine(), "WSDumpUI"))
             WSMenu::DumpUserWidget(Inventory, "Player inventory");
     }

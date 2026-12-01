@@ -278,7 +278,7 @@ class UWSIdentityComponent : UHercActorComponent
     // 0.0.58: the gatherable tracker asks for the nearest gatherables of the tracked kinds anywhere on the map
     // (see WSGatherData). Named to sort after every older RPC of this component. Unreliable: asked again every 3 s.
     UFUNCTION(Server, Unreliable)
-    void WSServerGatherQuery(TArray<FString> Keys)
+    void WSServerGatherQuery(const TArray<FString>& Keys)
     {
         TArray<FString> Clean;
         for (int i = 0; i < Keys.Num() && i < WSGatherData::MaxKinds; i++)
@@ -288,11 +288,19 @@ class UWSIdentityComponent : UHercActorComponent
 
     // 0.0.58: the server's answer (bHasData false: the server has no positions, track only what is loaded).
     UFUNCTION(Client, Unreliable)
-    void WSGatherPoints(TArray<FWSGatherPoint> Points, bool bHasData)
+    void WSGatherPoints(const TArray<FWSGatherPoint>& Points, bool bHasData)
     {
         UWSGatherTracker Tracker = UWSGatherTracker::Get();
         if (Tracker != nullptr)
             Tracker.ReceivePoints(Points, bHasData);
+    }
+
+    // 0.0.59: change appearance after creation (see WSAppearance): open the editor, save or cancel. Named to sort
+    // after WSClientVersionMismatch, so older games still get the "update needed" notice.
+    UFUNCTION(Server)
+    void WSServerAppearance(int Op)
+    {
+        WSAppearance::ServerHandle(Cast<APlayerController>(Owner), Op);
     }
 
     // Why the server is about to disconnect this game (shown on the main menu).

@@ -892,6 +892,7 @@ class UWSGatherTracker : UScriptWorldSubsystem
         Button.OnClicked.AddUFunction(this, n"OpenDialogClicked");
         AddToCanvas(Root, Button, FVector2D(1, 1), FVector2D(1, 1), FVector2D(-24, -28));
         MapButtons.Add(Widget, Button);
+        WSUILayout::Track(Button, "gather map button", "button");
 
         // The dialog lives on the same canvas, hidden until the button is pressed.
         Dialog = NewObject(Widget, UBorder);
@@ -902,7 +903,7 @@ class UWSGatherTracker : UScriptWorldSubsystem
         UTextBlock Title = MakeText(Widget, "Track Gatherables");
         Title.SetColorAndOpacity(FSlateColor(FLinearColor(1.0, 0.85, 0.45, 1)));
         Column.AddChildToVerticalBox(Title);
-        UTextBlock Hint = MakeText(Widget, "Pick what you want to find. The nearest 3 of each show on your compass.\nOnly gatherables loaded around you are found; ones you already gathered are skipped.");
+        UTextBlock Hint = MakeText(Widget, "Pick what you want to find. The nearest of each show on your compass; ones you already\ngathered are skipped. On a WSDS server they are found anywhere on the map.");
         Hint.SetColorAndOpacity(FSlateColor(FLinearColor(0.75, 0.72, 0.85, 1)));
         Column.AddChildToVerticalBox(Hint).SetPadding(FMargin(0, 4, 0, 10));
         USizeBox ListBox = NewObject(Widget, USizeBox);
@@ -923,6 +924,7 @@ class UWSGatherTracker : UScriptWorldSubsystem
         Column.AddChildToVerticalBox(Buttons).SetPadding(FMargin(0, 12, 0, 0));
         AddToCanvas(Root, Dialog, FVector2D(0.5, 0.5), FVector2D(0.5, 0.5), FVector2D(0, 0));
         Dialog.SetVisibility(ESlateVisibility::Collapsed);
+        WSUILayout::Track(Dialog, "gather dialog", "dialog");
         WSCoop::Info("Gather tracker: map button added");
         if (System::ParseParam(System::GetCommandLine(), "WSGatherOpenDialog"))
             OpenDialog();

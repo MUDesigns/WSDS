@@ -105,7 +105,7 @@ class UWSPlayerListSubsystem : UScriptWorldSubsystem
             Hide();
             return;
         }
-        const bool bHeld = PC.IsInputKeyDown(EKeys::P) || System::ParseParam(System::GetCommandLine(), "WSShowPlayerList");
+        const bool bHeld = PC.IsInputKeyDown(EKeys::P) || System::ParseParam(System::GetCommandLine(), "WSShowPlayerList") || WSUITour::Showing("playerlist");
         if (!bHeld)
         {
             Hide();
@@ -151,20 +151,22 @@ class UWSPlayerListSubsystem : UScriptWorldSubsystem
         if (AsCanvas != nullptr)
         {
             FAnchors Anchors;
-            Anchors.Minimum = FVector2D(0.5, 0.18);
-            Anchors.Maximum = FVector2D(0.5, 0.18);
+            Anchors.Minimum = FVector2D(0.5, 0.0);
+            Anchors.Maximum = FVector2D(0.5, 0.0);
             AsCanvas.SetAnchors(Anchors);
             AsCanvas.SetAlignment(FVector2D(0.5, 0.0));
             AsCanvas.SetAutoSize(true);
+            AsCanvas.SetPosition(FVector2D(0, 250));
             AsCanvas.SetZOrder(100);
         }
         else if (AsOverlay != nullptr)
         {
             AsOverlay.SetHorizontalAlignment(EHorizontalAlignment::HAlign_Center);
             AsOverlay.SetVerticalAlignment(EVerticalAlignment::VAlign_Top);
-            AsOverlay.SetPadding(FMargin(0, 160, 0, 0));
+            AsOverlay.SetPadding(FMargin(0, 250, 0, 0)); // below the compass labels and the buff timers
         }
         Panel.SetVisibility(ESlateVisibility::Collapsed);
+        WSUILayout::Track(Panel, "player list", "hud");
         WSCoop::Info(f"Player list: panel added to the HUD ({Root.Class.GetName()})");
     }
 

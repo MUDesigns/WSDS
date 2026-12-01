@@ -1,0 +1,20 @@
+{
+ "path": "UserInterface/Foundation/IndexSelector/IndexSelector.as",
+ "vanilla": "45B4BA20F495424550E1DF87362AAC0D2806AE783AE7A69C09138A889436FF67",
+ "patched": "C02BB845F896F898B5EA171F2FAD271831E602349B2502270F5D9AE3D57B9577",
+ "hunks": [
+  {
+   "at": 42,
+   "remove": [],
+   "add": [
+    "    }\r\n",
+    "\r\n",
+    "    // [WSCoop] Show a given index without broadcasting (change appearance starts from the current look).\r\n",
+    "    void WSSetIndex(int InIndex)\r\n",
+    "    {\r\n",
+    "        SelectedIndex = Math::Clamp(InIndex, 0, Math::Max(MaxIndex - 1, 0));\r\n",
+    "        Refresh();\r\n"
+   ]
+  }
+ ]
+}

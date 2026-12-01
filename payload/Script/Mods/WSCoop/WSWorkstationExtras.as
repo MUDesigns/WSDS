@@ -382,6 +382,7 @@ class UWSWorkstationExtras : UScriptWorldSubsystem
         Button.OnButtonBaseClicked.AddUFunction(this, n"OnRerollClicked");
         Button.SetVisibility(ESlateVisibility::Collapsed);
         RerollButtons.Add(Widget, Button);
+        WSUILayout::Track(Button, "re-roll button", "button");
         WSCoop::Info(f"Weapon re-roll: button added ({Parent.Class.GetName()}, anchor {Anchor.Class.GetName()})");
     }
 

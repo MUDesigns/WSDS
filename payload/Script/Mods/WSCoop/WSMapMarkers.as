@@ -476,6 +476,8 @@ class UWSMapMarkerView : UScriptWorldSubsystem
     private TArray<FWSMarkerVisual> Markers;
     private TArray<FWSMateVisual> Mates;
     private TSet<UCompassIconWidget> PinnedIcons;
+    private TArray<FVector2D> PlacedLabelPos; // map labels placed this frame
+    private TArray<FVector2D> PlacedLabelSize;
     private TMap<UCompassIconWidget, UTextBlock> CompassLabels;
     private TMap<FName, UTextBlock> MapLabels;
     private TSet<FName> MapLabelsSeen;
@@ -515,6 +517,7 @@ class UWSMapMarkerView : UScriptWorldSubsystem
                 bServerFlagsSet = true;
             }
         }
+        StackCompassLabels();
         if (!WSMapMarkers::ShowsTeammates())
             return;
         APlayerController PC = Gameplay::GetPlayerController(0);
@@ -920,6 +923,76 @@ class UWSMapMarkerView : UScriptWorldSubsystem
 
     // ---- compass icons ----
 
+    // Labels of icons whose directions are close would overlap on the compass: the nearest icons keep the first
+    // line, the others move one line down; a label that fits on neither line is hidden until there is room.
+    private void StackCompassLabels()
+    {
+        APawn Pawn = Gameplay::GetPlayerPawn(0);
+        if (Pawn == nullptr || PinnedIcons.Num() == 0)
+            return;
+        TArray<UCompassIconWidget> Order;
+        TArray<float> Distances;
+        for (UCompassIconWidget Icon : PinnedIcons)
+        {
+            if (!IsValid(Icon))
+                continue;
+            if (!Icon.WSHasLabel())
+            {
+                Icon.WSSetLabelRow(0);
+                continue;
+            }
+            const float D = Pawn.GetActorLocation().Dist2D(Icon.GetTargetLocation());
+            int At = 0;
+            while (At < Distances.Num() && Distances[At] <= D)
+                At++;
+            Order.Insert(Icon, At);
+            Distances.Insert(D, At);
+        }
+        TArray<FVector2D> Line0;
+        TArray<FVector2D> Line1;
+        for (UCompassIconWidget Icon : Order)
+        {
+            const FVector2D Span = Icon.WSLabelSpan();
+            if (Span.Y <= Span.X)
+            {
+                Icon.WSSetLabelRow(0);
+                continue;
+            }
+            int Row = -1;
+            if (!SpanHits(Line0, Span))
+            {
+                Row = 0;
+                Line0.Add(Span);
+            }
+            else if (!SpanHits(Line1, Span))
+            {
+                Row = 1;
+                Line1.Add(Span);
+            }
+            Icon.WSSetLabelRow(Row);
+            if (System::ParseParam(System::GetCommandLine(), "WSLayoutDebug"))
+            {
+                const FString Key = f"{Icon.GetName()}|{Row}";
+                if (!StackLogged.Contains(Key))
+                {
+                    StackLogged.Add(Key);
+                    WSCoop::Info(f"LABELSTACK {Icon.GetName()} span={Span.X:.0}-{Span.Y:.0} row={Row}");
+                }
+            }
+        }
+    }
+    private TSet<FString> StackLogged;
+
+    private bool SpanHits(const TArray<FVector2D>& Taken, FVector2D Span) const
+    {
+        for (const FVector2D& T : Taken)
+        {
+            if (Span.X < T.Y + 6.0 && T.X < Span.Y + 6.0)
+                return true;
+        }
+        return false;
+    }
+
     UCompassIconWidget MakeCompassIcon(UClass IconClass, FVector Location, APlayerController PC, UHUDWidget HUD)
     {
         UCompassIconWidget Icon = Cast<UCompassIconWidget>(WidgetBlueprint::CreateWidget(IconClass, PC));
@@ -1070,12 +1143,35 @@ class UWSMapMarkerView : UScriptWorldSubsystem
         }
         Label.SetText(FText::FromString(Text));
         const FVector2D Size = Label.GetDesiredSize();
-        Label.SetRenderTranslation(FVector2D(MapPosition.X + WidgetSize.X * 0.5 - Size.X * 0.5, MapPosition.Y + WidgetSize.Y + 2));
+        // Several markers or players at one spot: put each name under the ones already placed.
+        FVector2D Pos = FVector2D(MapPosition.X + WidgetSize.X * 0.5 - Size.X * 0.5, MapPosition.Y + WidgetSize.Y + 2);
+        for (int Try = 0; Try < 8; Try++)
+        {
+            bool bHit = false;
+            for (int i = 0; i < PlacedLabelPos.Num(); i++)
+            {
+                const FVector2D P = PlacedLabelPos[i];
+                const FVector2D S = PlacedLabelSize[i];
+                if (Pos.X < P.X + S.X && P.X < Pos.X + Size.X && Pos.Y < P.Y + S.Y && P.Y < Pos.Y + Size.Y)
+                {
+                    bHit = true;
+                    break;
+                }
+            }
+            if (!bHit)
+                break;
+            Pos.Y += Size.Y + 1;
+        }
+        PlacedLabelPos.Add(Pos);
+        PlacedLabelSize.Add(Size);
+        Label.SetRenderTranslation(Pos);
         MapLabelsSeen.Add(Element.UniqueId);
     }
 
     void FinishMapLabels(UOverlay Overlay)
     {
+        PlacedLabelPos.Empty();
+        PlacedLabelSize.Empty();
         TArray<FName> Stale;
         for (auto Pair : MapLabels)
         {
@@ -1172,6 +1268,7 @@ class UWSMapMarkerView : UScriptWorldSubsystem
             AsCanvas.SetZOrder(50);
         }
         TypeBars.Add(Widget, Column);
+        WSUILayout::Track(Column, "map marker bar", "button");
         RefreshTypeButtons();
         WSCoop::Info(f"Map markers: type bar added to {Root.Class.GetName()} '{Root.GetName()}'");
     }

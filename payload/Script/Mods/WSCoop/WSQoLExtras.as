@@ -766,7 +766,11 @@ class UWSQoLExtras : UScriptWorldSubsystem
             RowTexts[i].SetText(FText::FromString(f"{Info.Name}  {WSBuffTimers::Clock(Left)}"));
             RowTexts[i].SetColorAndOpacity(FSlateColor(Left < 30 ? FLinearColor(1.0, 0.7, 0.35, 1) : FLinearColor(0.92, 0.9, 0.98, 1)));
         }
-        BuffRow.SetVisibility(RowIDs.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+        // Only with the compass (not when the HUD hides it, nor while the inventory covers it).
+        AHercHUD GameHUD = Game::GetHUD();
+        const bool bMenu = GameHUD != nullptr && GameHUD.Widget_PlayerInventory != nullptr && GameHUD.Widget_PlayerInventory.IsActivated();
+        const bool bCompass = !bMenu && (HUD.Widget_Compass == nullptr || WSUILayout::Shown(HUD.Widget_Compass));
+        BuffRow.SetVisibility(RowIDs.IsEmpty() || !bCompass ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
     }
 
     private void BuildBuffRow(UHUDWidget HUD)
@@ -780,7 +784,10 @@ class UWSQoLExtras : UScriptWorldSubsystem
             return;
         BuffStyle = Cast<UClass>(LoadObject(UClass, WSMapMarkers::CompassLabelStylePath));
         BuffRow = NewObject(HUD, UHorizontalBox);
-        UPanelSlot RowSlot = Root.AddChild(BuffRow);
+        // Drawn right after the compass: the inventory and other screens of the HUD cover both.
+        UOverlay RootOverlay = Cast<UOverlay>(Root);
+        UWidget CompassHolder = HUD.Widget_Compass != nullptr && RootOverlay != nullptr ? WSUILayout::ChildHolding(Root, HUD.Widget_Compass) : nullptr;
+        UPanelSlot RowSlot = CompassHolder != nullptr ? WSUILayout::InsertAfterInOverlay(RootOverlay, CompassHolder, BuffRow) : Root.AddChild(BuffRow);
         UCanvasPanelSlot AsCanvas = Cast<UCanvasPanelSlot>(RowSlot);
         UOverlaySlot AsOverlay = Cast<UOverlaySlot>(RowSlot);
         if (AsCanvas != nullptr)
@@ -801,6 +808,7 @@ class UWSQoLExtras : UScriptWorldSubsystem
             AsOverlay.SetPadding(FMargin(0, 196, 0, 0));
         }
         BuffRow.SetVisibility(ESlateVisibility::Collapsed);
+        WSUILayout::Track(BuffRow, "buff timers", "hud");
         WSCoop::Info(f"Buff timers: row added to the HUD ({Root.Class.GetName()})");
     }
 
