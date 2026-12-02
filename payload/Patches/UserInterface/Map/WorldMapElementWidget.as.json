@@ -1,14 +1,25 @@
 {
  "path": "UserInterface/Map/WorldMapElementWidget.as",
  "vanilla": "8C1914AFB50A1C94BFDF2D18DDA232022BFF87A530DF567B5548C7EB9DF548A1",
- "patched": "B6152C02F5F0734FC84AC08407B4AE7737EE98D402A67722A34AB3CAE84E3737",
+ "patched": "BE778A0A8731D327BDE8E38E20C247FA143D07F39045DB89E0431AE0ECFCC3DC",
  "hunks": [
+  {
+   "at": 192,
+   "remove": [],
+   "add": [
+    "            WSWorldLayers::NoteHovered(RegisteredElement.UniqueId); // [WSCoop] loot list in the tooltip\r\n"
+   ]
+  },
   {
    "at": 208,
    "remove": [],
    "add": [
     "        // [WSCoop] Clicking your own map marker removes it.\r\n",
     "        if (WSMapMarkers::OnElementClicked(RegisteredElement.UniqueId))\r\n",
+    "            return;\r\n",
+    "\r\n",
+    "        // [WSCoop] Map layers: clicking a chest, satchel, creature, portal or hearth pins it to the compass.\r\n",
+    "        if (WSWorldLayers::OnElementClicked(RegisteredElement, OwningPlayerPawn))\r\n",
     "            return;\r\n",
     "\r\n"
    ]

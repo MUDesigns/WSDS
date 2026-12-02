@@ -5,6 +5,18 @@
 //     [WSDS-CATALOG] <kind>|<actorName>|<x>|<y>|<z>|<className>|<displayName>
 // Gatherables are logged as kind "gather" with the gatherable tracker's kind key as the display name (they load
 // only within ~350-550 m of the viewpoint on a server, so keep the step at 300 m or less).
+// World layers (0.0.62, see WSWorldLoot for the loot strings):
+//     [WSDS-LOOTOF] <actorName>|<loot string>                  (every chest and satchel)
+//     [WSDS-SPAWNER] <actorName>|<class>|<x>|<y>|<z>|<radius cm>|<cooldown s>|<entries>
+//                    entries joined by ";": <creature class path>,<level min>,<level max>,<count>,<time>
+//                    (time: "" = always, "day", "night", "h<from>-<to>")
+//     [WSDS-PORTAL] <actorName>|<x>|<y>|<z>|<dungeon tag>                  (dungeon portals, always loaded)
+//     [WSDS-DUNGEON] <tag>|<name>|<subtitle>|<recommended level>|<entrance x,y,z>|<description>
+//     [WSDS-DUNGEONAREA] <tag>|<x>|<y>|<z>|<extent x,y,z>                   (the dungeon's area, for its chests)
+// and at the end of the survey, for everything seen:
+//     [WSDS-CREATURE] <class path>|<name>|<faction tag>|<attitude to players>|<loot string>
+//     [WSDS-ITD] <item table path>|<entries>
+//     [WSDS-ITEMDEF] <item tag>|<display name>|<icon path>
 // Client: started with -WSExportMap=<dir>, a rendering game writes the world map texture to <dir>/worldmap.png
 // and logs the map bounds:
 //     [WSDS-MAPINFO] {"upperLeft":[x,y],"levelSize":[w,h],"texture":[W,H]}
@@ -54,6 +66,7 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
             Max = FVector(Math::Max(Max.X, L.X), Math::Max(Max.Y, L.Y), 0);
             LogCatalog("landmark", Element.UniqueId.ToString(), L, "StaticMapElement", Element.Info.Generic.Name.ToString());
         }
+        LogPortals();
         const float Margin = 40000;
         Min -= FVector(Margin, Margin, 0);
         Max += FVector(Margin, Margin, 0);
@@ -144,6 +157,7 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
                 for (const FString& Line : Tracker.KindTable())
                     Log(n"WSDS", f"[WSDS-GATHERKIND] {Line}");
             }
+            LogWorldTables();
             WSAdmin::Result(true, "mapsurvey", f"{Found} actors, {GatherFound} gatherables");
             return;
         }
@@ -263,6 +277,7 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
             Loaded++;
             NoteGather(A, A.LootComponent);
         }
+        Loaded += CollectSpawners();
         return Loaded;
     }
 
@@ -277,6 +292,238 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
         Found++;
         FString ClassName = A.Class.GetName().ToString();
         LogCatalog(Kind, ActorName, A.GetActorLocation(), ClassName, ClassName.Replace("BP_", "").Replace("_C", ""));
+        const FString Loot = WSWorldLoot::EncodeLoot(ULootComponent::Get(A));
+        if (!Loot.IsEmpty())
+        {
+            Log(n"WSDS", f"[WSDS-LOOTOF] {ActorName}|{Loot}");
+            WSWorldLoot::TablesOf(Loot, SeenTables);
+        }
+    }
+
+    // ---- world layers: creatures, dungeons, loot tables ----
+    private TSet<FString> SeenSpawners;
+    private TArray<UClass> Creatures;
+    private TArray<FString> SeenTables;
+    private TSet<FString> SeenAreas;
+
+    private FString TimeOf(USpawnerCondition C) const
+    {
+        USpawnerCondition_TimeOfDay T = Cast<USpawnerCondition_TimeOfDay>(C);
+        if (T == nullptr)
+            return "";
+        if (T.Condition == ETimeOfDayCondition::IsDay)
+            return "day";
+        if (T.Condition == ETimeOfDayCondition::IsNight)
+            return "night";
+        return f"h{T.HourRange.LowerBound.Value:.0}-{T.HourRange.UpperBound.Value:.0}";
+    }
+
+    private void NoteCreature(UClass CreatureClass)
+    {
+        if (CreatureClass != nullptr && !Creatures.Contains(CreatureClass))
+            Creatures.Add(CreatureClass);
+    }
+
+    private int CollectSpawners()
+    {
+        int Loaded = 0;
+        TArray<AManualSpawner> Manual;
+        GetAllActorsOfClass(Manual);
+        for (AManualSpawner S : Manual)
+        {
+            Loaded++;
+            const FString ActorName = S.GetName().ToString();
+            if (SeenSpawners.Contains(ActorName))
+                continue;
+            SeenSpawners.Add(ActorName);
+            TArray<FString> Entries;
+            float Radius = 0;
+            TArray<FManualSpawnerEntry> All = S.SpawnerEntries;
+            for (const FSpawnerEntryArray& Wave : S.Waves)
+                All.Append(Wave.SpawnerEntries);
+            for (const FManualSpawnerEntry& E : All)
+            {
+                UClass C = E.Class.Get();
+                if (C == nullptr)
+                    continue;
+                NoteCreature(C);
+                Radius = Math::Max(Radius, float(E.Transform.Location.Size2D()));
+                FString Time = "";
+                for (USpawnerCondition Cond : E.SpawningConditions)
+                {
+                    if (Time.IsEmpty())
+                        Time = TimeOf(Cond);
+                }
+                Entries.Add(f"{C.GetPathName()},{E.Level.LowerBound.Value},{E.Level.UpperBound.Value},1,{Time}");
+            }
+            if (Entries.Num() == 0)
+                continue;
+            const FString Joined = WSWorldLoot::Join(Entries, ";");
+            const FVector L = S.GetActorLocation();
+            const float Cooldown = S.bUsesCooldown ? S.GetCooldownDuration() : 0;
+            Log(n"WSDS", f"[WSDS-SPAWNER] {ActorName}|{S.Class.GetName()}|{int(L.X)}|{int(L.Y)}|{int(L.Z)}|{int(Radius)}|{int(Cooldown)}|{Joined}");
+        }
+        TArray<ARandomSpawner> Random;
+        GetAllActorsOfClass(Random);
+        for (ARandomSpawner S : Random)
+        {
+            Loaded++;
+            const FString ActorName = S.GetName().ToString();
+            if (SeenSpawners.Contains(ActorName))
+                continue;
+            SeenSpawners.Add(ActorName);
+            const FSpawnerSettings Settings = S.GetSpawnerSettings();
+            FString GlobalTime = "";
+            for (USpawnerCondition Cond : Settings.GlobalSpawnerConditions)
+            {
+                if (GlobalTime.IsEmpty())
+                    GlobalTime = TimeOf(Cond);
+            }
+            const int Offset = S.GetLevelOffset();
+            TArray<FString> Entries;
+            for (auto Budget : S.GetResolvedEntryBudget())
+            {
+                UClass C = Budget.Key.Get();
+                if (C == nullptr)
+                    continue;
+                NoteCreature(C);
+                FSpawnerEntry Entry;
+                FString Time = GlobalTime;
+                int LvMin = 1;
+                int LvMax = 1;
+                if (Settings.Entries.Find(Budget.Key, Entry))
+                {
+                    LvMin = Entry.Level.LowerBound.Value + Offset;
+                    LvMax = Entry.Level.UpperBound.Value + Offset;
+                    for (USpawnerCondition Cond : Entry.EntryConditions)
+                    {
+                        const FString Own = TimeOf(Cond);
+                        if (!Own.IsEmpty())
+                            Time = Own;
+                    }
+                }
+                Entries.Add(f"{C.GetPathName()},{LvMin},{LvMax},{Budget.Value},{Time}");
+            }
+            if (Entries.Num() == 0)
+                continue;
+            // The spawn area is the spline outline: its centre and how far it reaches.
+            FVector Center = S.GetActorLocation();
+            float Radius = 0;
+            USplineComponent Spline = USplineComponent::Get(S);
+            if (Spline != nullptr && Spline.GetNumberOfSplinePoints() > 0)
+            {
+                FVector Sum = FVector::ZeroVector;
+                const int N = Spline.GetNumberOfSplinePoints();
+                for (int i = 0; i < N; i++)
+                    Sum += Spline.GetLocationAtSplinePoint(i, ESplineCoordinateSpace::World);
+                Center = Sum / float(N);
+                for (int i = 0; i < N; i++)
+                    Radius = Math::Max(Radius, float(Spline.GetLocationAtSplinePoint(i, ESplineCoordinateSpace::World).Dist2D(Center)));
+            }
+            const FString Joined = WSWorldLoot::Join(Entries, ";");
+            Log(n"WSDS", f"[WSDS-SPAWNER] {ActorName}|{S.Class.GetName()}|{int(Center.X)}|{int(Center.Y)}|{int(Center.Z)}|{int(Radius)}|{int(S.GetCooldownDuration())}|{Joined}");
+        }
+        TArray<ADungeonArea> Areas;
+        GetAllActorsOfClass(Areas);
+        for (ADungeonArea A : Areas)
+        {
+            const FString Key = A.GetName().ToString();
+            if (SeenAreas.Contains(Key) || !A.DungeonTag.IsValid())
+                continue;
+            SeenAreas.Add(Key);
+            FVector Origin;
+            FVector Extent;
+            A.GetActorBounds(true, Origin, Extent, false);
+            Log(n"WSDS", f"[WSDS-DUNGEONAREA] {A.DungeonTag.ToString()}|{int(Origin.X)}|{int(Origin.Y)}|{int(Origin.Z)}|{int(Extent.X)},{int(Extent.Y)},{int(Extent.Z)}");
+        }
+        return Loaded;
+    }
+
+    void LogPortals()
+    {
+        TArray<ADungeonPortal> Portals;
+        GetAllActorsOfClass(Portals);
+        for (ADungeonPortal P : Portals)
+        {
+            const FVector L = P.GetActorLocation();
+            Log(n"WSDS", f"[WSDS-PORTAL] {P.GetName()}|{int(L.X)}|{int(L.Y)}|{int(L.Z)}|{P.DungeonTag.ToString()}");
+        }
+        UDungeonDataAsset Dungeons = WSWorldLoot::DungeonData();
+        if (Dungeons == nullptr)
+            return;
+        for (auto Pair : Dungeons.DungeonDefinitions)
+        {
+            const FDungeonDefinition& D = Pair.Value;
+            const FString Desc = D.Description.ToString().Replace("|", "/").Replace("\r", " ").Replace("\n", " ");
+            const FString DName = D.DungeonName.ToString().Replace("|", "/");
+            const FString DSub = D.DungeonSubtitle.ToString().Replace("|", "/");
+            const FVector E = D.EntranceLocation;
+            Log(n"WSDS", f"[WSDS-DUNGEON] {Pair.Key.ToString()}|{DName}|{DSub}|{D.RecommendedLevel}|{int(E.X)},{int(E.Y)},{int(E.Z)}|{Desc}");
+        }
+    }
+
+    // The creature, item table and item lines for everything seen so far.
+    void LogWorldTables()
+    {
+        TArray<FString> Items;
+        const FGameplayTag PlayerFaction = WSWorldLoot::PlayerFaction();
+        for (UClass C : Creatures)
+        {
+            ANPCBase Npc = WSWorldLoot::CreatureDefaults(C);
+            if (Npc == nullptr)
+                continue;
+            const FString Loot = WSWorldLoot::EncodeLoot(Npc.LootComp);
+            WSWorldLoot::TablesOf(Loot, SeenTables);
+            FGameplayTag Faction;
+            FString Attitude = "";
+            if (Npc.FactionComp != nullptr)
+            {
+                Faction = Npc.FactionComp.GetFaction();
+                Attitude = f"{UFactionSubsystem::GetAttitudeTowards(Faction, PlayerFaction)}/{UFactionSubsystem::GetFactionInfo(Faction).DefaultAttitude}";
+            }
+            const FString CName = Npc.CharacterDisplayName.ToString().Replace("|", "/");
+            Log(n"WSDS", f"[WSDS-CREATURE] {C.GetPathName()}|{CName}|{Faction.ToString()}|{Attitude}|{Loot}");
+            CollectItems(Loot, Items);
+        }
+        for (const FString& Path : SeenTables)
+        {
+            UItemTableDefinition Table = WSWorldLoot::LoadTable(Path);
+            if (Table == nullptr)
+                continue;
+            const FString Entries = WSWorldLoot::EncodeEntries(Table.Items);
+            Log(n"WSDS", f"[WSDS-ITD] {Path}|{Entries}");
+            CollectItems(Entries, Items);
+        }
+        for (const FString& Tag : Items)
+        {
+            const UItemDefinition Item = UItemSubsystem::GetItemDefinition(FGameplayTag::RequestGameplayTag(FName(Tag)));
+            if (Item == nullptr)
+                continue;
+            const FString IName = Item.DisplayName.ToString().Replace("|", "/");
+            Log(n"WSDS", f"[WSDS-ITEMDEF] {Tag}|{IName}|{Item.Icon.Image.ToString()}");
+        }
+        WSDS::Info(f"world tables: {Creatures.Num()} creatures, {SeenTables.Num()} item tables, {Items.Num()} items");
+    }
+
+    private void CollectItems(const FString& Loot, TArray<FString>& Items)
+    {
+        TArray<FString> Parts;
+        Loot.ParseIntoArray(Parts, "^", true);
+        for (const FString& P : Parts)
+        {
+            TArray<FString> F;
+            P.ParseIntoArray(F, "~", false);
+            if (F.Num() >= 2 && F[0] == "i" && !F[1].StartsWith("@") && !Items.Contains(F[1]))
+                Items.Add(F[1]);
+        }
+    }
+
+    // Admin `worldscan`: log what is loaded right now (no walking), then the tables.
+    void ScanHere()
+    {
+        LogPortals();
+        Collect();
+        LogWorldTables();
     }
 
     private TSet<FString> SeenGather;
@@ -438,5 +685,103 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
             Bounds = f"\"upperLeft\":[{int(Maps[0].UpperLeftBound.X)},{int(Maps[0].UpperLeftBound.Y)}],\"levelSize\":[{int(Maps[0].LevelSize.X)},{int(Maps[0].LevelSize.Y)}]";
         const int Grid = int(Math::Sqrt(Tiles.Num()));
         Log(n"WSDS", f"[WSDS-MAPINFO] {{{Bounds},\"tiles\":{Tiles.Num()},\"grid\":{Grid},\"tile\":[{W},{H}]}}");
+    }
+};
+
+// Client started with -WSExportItems=<dir>: writes every item's icon to <dir>/<item tag>.png (128 px, transparent
+// background) for wsdsmaps.com's loot lists, then logs [WSDS-ICONS] <count>. Works in the main menu.
+UCLASS()
+class UWSItemIconExport : UScriptWorldSubsystem
+{
+    private FString Dir;
+    private bool bChecked = false;
+    private float Wait = 0;
+    private bool bStarted = false;
+    private float ExportIn = -1;
+    private int Pending = 0;
+    private TArray<FGameplayTag> Tags;
+    private TArray<FString> Paths;
+    private TArray<FColor> Tints;
+
+    UPROPERTY()
+    private TArray<UObject> Loaded;
+
+    UFUNCTION(BlueprintOverride)
+    void Tick(float DeltaTime)
+    {
+        if (!bChecked)
+        {
+            bChecked = true;
+            Dir = WSDS::Param("WSExportItems", "");
+        }
+        if (Dir.IsEmpty() || System::IsDedicatedServer())
+            return;
+        if (!bStarted)
+        {
+            Wait += DeltaTime;
+            UItemSubsystem Items = UItemSubsystem::Get();
+            if (Wait < 8.0 || Items == nullptr || !Items.IsDoneLoading())
+                return;
+            bStarted = true;
+            for (auto Pair : Items.Items)
+            {
+                if (Pair.Value == nullptr || Pair.Value.Icon.Image.IsNull())
+                    continue;
+                Tags.Add(Pair.Key);
+                Paths.Add(Pair.Value.Icon.Image.ToString());
+                Tints.Add(Pair.Value.Icon.TintColor);
+                Pending++;
+                Pair.Value.Icon.Image.LoadAsync(FOnSoftObjectLoaded(this, n"OnIconLoaded"));
+            }
+            Log(n"WSDS", f"[WSDS-ICONS] loading {Pending} item icons");
+            return;
+        }
+        if (ExportIn > 0)
+        {
+            ExportIn -= DeltaTime;
+            if (ExportIn <= 0)
+                Export();
+        }
+    }
+
+    UFUNCTION()
+    private void OnIconLoaded(UObject Asset)
+    {
+        if (Asset != nullptr)
+            Loaded.Add(Asset);
+        Pending--;
+        if (Pending <= 0)
+            ExportIn = 12.0; // full-resolution mips stream in
+    }
+
+    private void Export()
+    {
+        int Done = 0;
+        for (int i = 0; i < Tags.Num(); i++)
+        {
+            UTexture2D Texture = nullptr;
+            for (UObject O : Loaded)
+            {
+                if (O != nullptr && O.GetPathName() == Paths[i])
+                {
+                    Texture = Cast<UTexture2D>(O);
+                    break;
+                }
+            }
+            if (Texture == nullptr)
+                continue;
+            UTextureRenderTarget2D Target = Rendering::CreateRenderTarget2D(128, 128, ETextureRenderTargetFormat::RTF_RGBA8_SRGB, FLinearColor(0, 0, 0, 0));
+            Rendering::ClearRenderTarget2D(Target, FLinearColor(0, 0, 0, 0));
+            UCanvas Canvas;
+            FVector2D Size;
+            FDrawToRenderTargetContext Context;
+            Rendering::BeginDrawCanvasToRenderTarget(Target, Canvas, Size, Context);
+            const FLinearColor Tint = FLinearColor(Tints[i].R / 255.0, Tints[i].G / 255.0, Tints[i].B / 255.0, Tints[i].A / 255.0);
+            Canvas.DrawTexture(Texture, FVector2D(0, 0), Size, FVector2D(0, 0), FVector2D(1, 1), Tint, EBlendMode::BLEND_Translucent);
+            Rendering::EndDrawCanvasToRenderTarget(Context);
+            Rendering::ExportRenderTarget(Target, Dir, f"{Tags[i].ToString()}.png");
+            Done++;
+        }
+        Log(n"WSDS", f"[WSDS-ICONS] {Done} of {Tags.Num()} item icons written to {Dir}");
     }
 };

@@ -1,13 +1,70 @@
 {
  "path": "UserInterface/Map/WorldMapWidget.as",
  "vanilla": "0370A102C0579386BA393C1E200D0C566EE905C48547D1C1581D75CC0E64D9C7",
- "patched": "B378251BDD5186A9EE67B3655B335EB851EF82D5C79F5188B0ED1F2CF18911EB",
+ "patched": "9613D5F47783865C0DEA9387A0DB7EBF9CF226D0BECF0CC44FF36C64A15C3C23",
  "hunks": [
   {
    "at": 100,
    "remove": [],
    "add": [
     "        WSMapMarkers::RegisterMapActions(this); // [WSCoop]\r\n"
+   ]
+  },
+  {
+   "at": 161,
+   "remove": [],
+   "add": [
+    "        // [WSCoop] Map layers add up to ~1000 icons: element widgets are looked up by id (the game searched every\r\n",
+    "        // child for each element, twice a frame), and layer icons stay where they are while the zoom is unchanged.\r\n",
+    "        UWSWorldLayers WSLayers = UWSWorldLayers::Get();\r\n",
+    "        if (WSLayers != nullptr)\r\n",
+    "            WSLayers.MapTickBegin(this, Overlay_WorldMap, CurrentZoom, Translation, MyGeometry.GetLocalSize());\r\n",
+    "        const bool bWSAttract = CanAttractElements();\r\n",
+    "\r\n"
+   ]
+  },
+  {
+   "at": 164,
+   "remove": [
+    "            UWorldMapElementWidget ElementWidget = GetElementWidget(RegisteredElement.UniqueId);\r\n"
+   ],
+   "add": [
+    "            UWorldMapElementWidget ElementWidget = WSLayers != nullptr ? WSLayers.MapFindWidget(RegisteredElement.UniqueId) : GetElementWidget(RegisteredElement.UniqueId);\r\n",
+    "            bool bWSNew = false;\r\n"
+   ]
+  },
+  {
+   "at": 171,
+   "remove": [
+    "                Log(n\"WorldMap\", f\"Creating new Element {RegisteredElement.UniqueId}\");\r\n"
+   ],
+   "add": [
+    "                if (WSLayers == nullptr || !WSLayers.HasElement(RegisteredElement.UniqueId))\r\n",
+    "                    Log(n\"WorldMap\", f\"Creating new Element {RegisteredElement.UniqueId}\");\r\n"
+   ]
+  },
+  {
+   "at": 174,
+   "remove": [],
+   "add": [
+    "                if (WSLayers != nullptr)\r\n",
+    "                    WSLayers.MapAddWidget(RegisteredElement.UniqueId, ElementWidget);\r\n",
+    "                bWSNew = true;\r\n",
+    "            }\r\n",
+    "            if (WSLayers != nullptr)\r\n",
+    "            {\r\n",
+    "                WSLayers.MapSeen(RegisteredElement.UniqueId);\r\n",
+    "                if (!bWSNew && !bWSAttract && !RegisteredElement.bIsDirty && WSLayers.MapCanSkip(RegisteredElement.UniqueId))\r\n",
+    "                    continue;\r\n"
+   ]
+  },
+  {
+   "at": 176,
+   "remove": [],
+   "add": [
+    "            // [WSCoop] Our map icons (layers, markers, pings) grow much less when zooming in, so they don't cover the map.\r\n",
+    "            if (WSLayers != nullptr && WSLayers.IsSmallIcon(RegisteredElement.UniqueId))\r\n",
+    "                ScaledWidgetSize = RegisteredElement.Info.Generic.WidgetSize * Math::Sqrt(Math::Max(CurrentZoom, 0.1));\r\n"
    ]
   },
   {
@@ -18,12 +75,60 @@
    ]
   },
   {
+   "at": 209,
+   "remove": [],
+   "add": [
+    "\r\n",
+    "            // [WSCoop] Layer icons outside the visible part of the map are collapsed: drawing ~1000 icon widgets\r\n",
+    "            // halves the frame rate, and most of them are off screen.\r\n",
+    "            if (WSLayers != nullptr)\r\n",
+    "                WSLayers.MapCull(RegisteredElement.UniqueId, ElementWidget, CenterOffset);\r\n"
+   ]
+  },
+  {
+   "at": 229,
+   "remove": [
+    "            for (const FRegisteredWorldMapElement& RegisteredElement : MapManager.GetRegisteredMapElements())\r\n"
+   ],
+   "add": [
+    "            if (WSLayers != nullptr)\r\n",
+    "                bFound = WSLayers.MapStillRegistered(MapElementWidget.RegisteredElement.UniqueId); // [WSCoop]\r\n",
+    "            else\r\n"
+   ]
+  },
+  {
+   "at": 231,
+   "remove": [
+    "                if (MapElementWidget.RegisteredElement.UniqueId == RegisteredElement.UniqueId)\r\n"
+   ],
+   "add": [
+    "                for (const FRegisteredWorldMapElement& RegisteredElement : MapManager.GetRegisteredMapElements())\r\n"
+   ]
+  },
+  {
+   "at": 233,
+   "remove": [
+    "                    bFound = true;\r\n",
+    "                    break;\r\n"
+   ],
+   "add": [
+    "                    if (MapElementWidget.RegisteredElement.UniqueId == RegisteredElement.UniqueId)\r\n",
+    "                    {\r\n",
+    "                        bFound = true;\r\n",
+    "                        break;\r\n",
+    "                    }\r\n"
+   ]
+  },
+  {
    "at": 240,
    "remove": [],
    "add": [
-    "                // [WSCoop] A removed map marker takes its tooltip with it.\r\n",
-    "                if (MapElementWidget.RegisteredElement.UniqueId.ToString().StartsWith(WSMapMarkers::ElementPrefix))\r\n",
-    "                    MenuAnchor_Tooltip.OnUnhovered();\r\n"
+    "                // [WSCoop] A removed map marker (or layer icon) takes its tooltip with it.\r\n",
+    "                const FString WSId = MapElementWidget.RegisteredElement.UniqueId.ToString();\r\n",
+    "                if (WSId.StartsWith(WSMapMarkers::ElementPrefix) || WSId.StartsWith(WSWorldLayers::ElementPrefix))\r\n",
+    "                    MenuAnchor_Tooltip.OnUnhovered();\r\n",
+    "                if (WSLayers != nullptr)\r\n",
+    "                    WSLayers.MapForget(MapElementWidget.RegisteredElement.UniqueId);\r\n"
    ]
   },
   {

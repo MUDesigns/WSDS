@@ -1,0 +1,16 @@
+{
+ "path": "UserInterface/Map/WorldMapElementTooltipWidget.as",
+ "vanilla": "547ED3D514643B2217EB8E86EB09AF665599B1637977B39BCC58D513BA3C9C02",
+ "patched": "AF27219D1715C07181C04862ED829692FC5E304ED634AAD9124B0A9FB8F93E4E",
+ "hunks": [
+  {
+   "at": 53,
+   "remove": [],
+   "add": [
+    "\r\n",
+    "        // [WSCoop] Map layers: what a chest, satchel, creature or dungeon gives, with drop chances.\r\n",
+    "        WSWorldLayers::DecorateTooltip(this, Text_Description);\r\n"
+   ]
+  }
+ ]
+}

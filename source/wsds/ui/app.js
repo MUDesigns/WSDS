@@ -77,6 +77,7 @@ const SCHEMA = [
     { k: "Coop.QuickStack", label: "Quick stack", type: "toggle", help: "A Quick Stack button in the inventory moves items from the bag into chests within 15 m that already hold the same kind of item." },
     { k: "Coop.WeaponReroll", label: "Weapon stat re-roll", type: "toggle", help: "At the weapon enhancement station, Master and Grandmaster weapons can roll new random stat lines of the same rarity for 5 Brilliant Spirit Dust. The player sees the new roll and chooses to take it or keep the current stats; the dust is spent either way." },
     { k: "Coop.Chat", label: "Text chat", type: "toggle", help: "A chat box at the bottom left of the screen: Enter to type, everyone online sees it. It also shows who joined or left, who died and what was pinged. Hidden while full-screen menus are open." },
+    { k: "Coop.WorldLayers", label: "Map layers", type: "toggle", help: "Players' world maps can show every chest, satchel, enemy, wild familiar and dungeon with what it drops: each item's picture and drop chance, also with the player's Luck. Clicking one pins it to the compass. The positions come from wsdsmaps.com (downloaded every 12 hours); dungeons show either way." },
     { k: "Coop.FamiliarSalvage", label: "Familiar salvage", type: "toggle", help: "Familiars can be salvaged at the salvage station: 1 Magick Essence and 2 Spirit Dust per rarity step, the tier set by the familiar's level (up to 9, 10-19, 20+)." },
   ]},
   { section: "Administration", step: "Admin", fields: [

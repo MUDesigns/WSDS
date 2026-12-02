@@ -55,6 +55,15 @@ class UWSCoopLootView : UScriptWorldSubsystem
         return Until == 0 || WSCoopLoot::NowUnix() < Until;
     }
 
+    // Taken by this player by actor name (map layers: chests and satchels that may not be loaded).
+    bool IsTakenKey(const FString& Key) const
+    {
+        int64 Until = 0;
+        if (Key.IsEmpty() || !HiddenUntil.Find(Key, Until))
+            return false;
+        return Until == 0 || WSCoopLoot::NowUnix() < Until;
+    }
+
     private void Remember(const FString& Key, float Seconds)
     {
         if (Key.IsEmpty())

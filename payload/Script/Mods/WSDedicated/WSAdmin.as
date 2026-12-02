@@ -247,7 +247,7 @@ namespace WSAdmin
             return;
         }
         // Developer tools (map survey, test fixtures) only on servers started with -WSDevTools.
-        if ((Cmd == "mapsurvey" || Cmd == "gatherkinds" || Cmd.StartsWith("maptest")) && !System::ParseParam(System::GetCommandLine(), "WSDevTools"))
+        if ((Cmd == "mapsurvey" || Cmd == "worldscan" || Cmd == "gatherkinds" || Cmd.StartsWith("maptest")) && !System::ParseParam(System::GetCommandLine(), "WSDevTools"))
         {
             Result(false, Cmd, "developer command - start the server with -WSDevTools to use it");
             return;
@@ -275,6 +275,14 @@ namespace WSAdmin
             if (Host.GetControlledPawn() != nullptr)
                 Host.GetControlledPawn().SetActorLocation(Where);
             Result(true, Cmd, f"host viewpoint moved to {Where}");
+        }
+        else if (Cmd == "worldreload")
+        {
+            // WSDS downloaded new map layer data (see WSWorldLayers).
+            UWSWorldDataServer Data = UWSWorldDataServer::Get();
+            if (Data != nullptr)
+                Data.Reload();
+            Result(Data != nullptr && Data.HasData(), Cmd, Data != nullptr && Data.HasData() ? "map layer data loaded" : "no map layer data");
         }
         else if (Cmd == "gatherreload")
         {
@@ -306,6 +314,14 @@ namespace WSAdmin
                     Area.Add(float(String::Conv_StringToDouble(Args[i])));
                 Survey.Start(Args.Num() >= 2 ? float(String::Conv_StringToDouble(Args[1])) : 30000.0, Area);
             }
+        }
+        else if (Cmd == "worldscan")
+        {
+            // What is loaded right now: portals, chests, satchels, spawners, then creature/table/item lines.
+            UWSMapSurveySubsystem Survey = UWSMapSurveySubsystem::Get();
+            if (Survey != nullptr)
+                Survey.ScanHere();
+            Result(Survey != nullptr, Cmd, "world scanned");
         }
         else if (Cmd == "loottest")
         {

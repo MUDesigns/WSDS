@@ -1,4 +1,5 @@
-// Gatherable positions for the players' gatherable tracker (see WSGatherData.as in the mod).
+// Gatherable positions for the players' gatherable tracker (see WSGatherData.as in the mod), and the map layer data
+// (world.txt: chests, satchels and creature spawns with what they drop, see WSWorldLayers.as).
 //
 // wsdsmaps.com publishes where every gatherable on the map is (from a survey of the whole map). WSDS downloads
 // it at start and then every 12 hours into <ServerData>/Saved/WSDS/gatherables.txt; when it changed, the
@@ -52,43 +53,103 @@ pub fn count_points(text: &str) -> usize {
     }
 }
 
+/// Number of map layer entries in a downloaded world.txt, 0 when it is not one.
+pub fn count_world(text: &str) -> usize {
+    let mut header = false;
+    let mut entries = 0;
+    for line in text.lines() {
+        if line.starts_with("W|") {
+            header = true;
+        } else if ["C|", "S|", "E|", "F|"].iter().any(|p| line.starts_with(p)) && line.split('|').count() >= 8 {
+            entries += 1;
+        } else if !line.trim().is_empty() {
+            return 0;
+        }
+    }
+    if header {
+        entries
+    } else {
+        0
+    }
+}
+
+fn world_url() -> String {
+    std::env::var("WSDS_WORLD_URL").ok().filter(|u| !u.trim().is_empty()).unwrap_or_else(|| "https://wsdsmaps.com/data/world.txt".into())
+}
+
+/// One data file from wsdsmaps.com: where it goes, how to check it, what the game is told when it changed.
+struct DataFile {
+    url: fn() -> String,
+    file: &'static str,
+    count: fn(&str) -> usize,
+    reload: &'static str,
+    updated: &'static str,
+    missing: &'static str,
+    next: u64,
+    failing: bool,
+}
+
 pub fn run(sink: Sink, s: Shared) {
     thread::sleep(Duration::from_secs(20));
-    let mut next = 0u64;
-    let mut failing = false;
+    let mut files = [
+        DataFile {
+            url,
+            file: "gatherables.txt",
+            count: count_points,
+            reload: "gatherreload",
+            updated: "Gatherable positions updated from wsdsmaps.com ({n} gatherables): players' gatherable trackers point at them anywhere on the map.",
+            missing: "gatherable positions|players' gatherable trackers show only gatherables loaded near them",
+            next: 0,
+            failing: false,
+        },
+        DataFile {
+            url: world_url,
+            file: "world.txt",
+            count: count_world,
+            reload: "worldreload",
+            updated: "Map layer data updated from wsdsmaps.com ({n} chests, satchels and creature spawns): players' world maps can show them with their loot.",
+            missing: "map layer data|players' world maps show only the dungeons",
+            next: 0,
+            failing: false,
+        },
+    ];
     loop {
         let now = now_secs();
-        if now >= next {
+        for f in files.iter_mut() {
+            if now < f.next {
+                continue;
+            }
             let cfg = load_config(&s.paths);
             let dir = s.paths.control_dir(&cfg);
             let _ = fs::create_dir_all(&dir);
-            let dest = dir.join("gatherables.txt");
-            let tmp = dir.join("gatherables.download");
-            match download(&url(), &tmp) {
+            let dest = dir.join(f.file);
+            let tmp = dir.join(format!("{}.download", f.file));
+            let (what, without) = f.missing.split_once('|').unwrap_or((f.missing, ""));
+            match download(&(f.url)(), &tmp) {
                 Ok(()) => {
                     let new = fs::read_to_string(&tmp).unwrap_or_default();
                     let _ = fs::remove_file(&tmp);
-                    let n = count_points(&new);
+                    let n = (f.count)(&new);
                     if n == 0 {
-                        info(&sink, &s, "wsdsmaps.com sent no usable gatherable positions. WSDS tries again in 30 minutes.");
-                        next = now + RETRY;
+                        info(&sink, &s, &format!("wsdsmaps.com sent no usable {what}. WSDS tries again in 30 minutes."));
+                        f.next = now + RETRY;
                     } else {
                         if fs::read_to_string(&dest).unwrap_or_default() != new && fs::write(&dest, &new).is_ok() {
-                            info(&sink, &s, &format!("Gatherable positions updated from wsdsmaps.com ({n} gatherables): players' gatherable trackers point at them anywhere on the map."));
-                            s.inner.lock().unwrap().queue.push_back("gatherreload".into());
+                            info(&sink, &s, &f.updated.replace("{n}", &n.to_string()));
+                            s.inner.lock().unwrap().queue.push_back(f.reload.into());
                         }
-                        failing = false;
-                        next = now + EVERY;
+                        f.failing = false;
+                        f.next = now + EVERY;
                     }
                 }
                 Err(e) => {
                     let _ = fs::remove_file(&tmp);
-                    if !failing {
-                        let have = if dest.exists() { "The last downloaded positions stay in use" } else { "Until then players' gatherable trackers show only gatherables loaded near them" };
-                        info(&sink, &s, &format!("Could not download gatherable positions from wsdsmaps.com ({e}). {have}; WSDS tries again in 30 minutes."));
+                    if !f.failing {
+                        let have = if dest.exists() { format!("The last downloaded {what} stay in use") } else { format!("Until then {without}") };
+                        info(&sink, &s, &format!("Could not download {what} from wsdsmaps.com ({e}). {have}; WSDS tries again in 30 minutes."));
                     }
-                    failing = true;
-                    next = now + RETRY;
+                    f.failing = true;
+                    f.next = now + RETRY;
                 }
             }
         }
@@ -107,5 +168,18 @@ mod tests {
         assert_eq!(count_points("<html>Not found</html>"), 0);
         assert_eq!(count_points("P|0|1|2|3|BP_A\n"), 0);
         assert_eq!(count_points(""), 0);
+    }
+
+    #[test]
+    fn counts_world_files_only() {
+        let ok = "W|1|2026-12-02
+C|BP_A|1|2|3|Chest|t~/Game/X.X~0~100|
+E|BP_S|1|2|3|500|60|/Game/F.F_C,1,2,3,|
+";
+        assert_eq!(count_world(ok), 2);
+        assert_eq!(count_world("C|BP_A|1|2|3|Chest|loot|
+"), 0);
+        assert_eq!(count_world("<html>Not found</html>"), 0);
+        assert_eq!(count_world(""), 0);
     }
 }

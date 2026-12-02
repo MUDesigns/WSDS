@@ -304,6 +304,23 @@ class UWSIdentityComponent : UHercActorComponent
     }
 
     // 0.0.60: global chat (see WSChat). Named to sort after WSClientVersionMismatch.
+    // 0.0.62: map layers (see WSWorldLayers): the world data file, one chunk per request (the game asks for the
+    // next chunk when one arrives, so nothing piles up in the reliable buffer).
+    UFUNCTION(Server)
+    void WSServerWorldData(int From)
+    {
+        WSWorldLayers::ServerQuery(Cast<APlayerController>(Owner), From);
+    }
+
+    // 0.0.62: one chunk of the world data file (Total -1: map layers are turned off on this server).
+    UFUNCTION(Client)
+    void WSWorldDataChunk(const TArray<FString>& Lines, int From, int Total)
+    {
+        UWSWorldLayers Layers = UWSWorldLayers::Get();
+        if (Layers != nullptr)
+            Layers.ReceiveChunk(Lines, From, Total);
+    }
+
     UFUNCTION(Server)
     void WSServerChat(FString Text)
     {

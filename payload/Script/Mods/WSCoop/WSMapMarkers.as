@@ -435,6 +435,9 @@ namespace WSMapMarkers
         UWSGatherTracker Tracker = UWSGatherTracker::Get();
         if (Tracker != nullptr)
             Tracker.ShowMapButton(Widget);
+        UWSWorldLayers Layers = UWSWorldLayers::Get();
+        if (Layers != nullptr)
+            Layers.ShowMapControls(Widget);
         if (V.RegisteredMaps.Contains(Widget))
             return;
         V.RegisteredMaps.Add(Widget);
@@ -820,7 +823,7 @@ class UWSMapMarkerView : UScriptWorldSubsystem
             Element.Info.Generic.UndiscoveredIcon = MapIcon;
             Element.Info.Generic.UndiscoveredIconColor = M.Color;
             Element.Info.Generic.bHideTooltipUntilDiscovered = false;
-            Element.Info.Generic.WidgetSize = M.Kind == "ping" ? FVector2D(24, 24) : FVector2D(30, 30);
+            Element.Info.Generic.WidgetSize = M.Kind == "ping" ? FVector2D(14, 14) : FVector2D(17, 17);
             Element.Info.Discovery.bIsDiscoverable = false;
             Element.Info.Discovery.CurrentState = EWorldMapElementState::Discovered;
             MapManager.WSSetLocalElement(Element);
