@@ -419,6 +419,47 @@ class AWSCoopManager : AGameManager
     UPROPERTY(Replicated, Transient)
     bool bWeaponRerollEnabled = false;
 
+    // Gear sets and cosmetics (see WSWardrobe): saved records by player key, and online players' state for every game.
+    UPROPERTY(Replicated, Transient)
+    bool bWardrobeEnabled = false;
+
+    UPROPERTY(SaveGame)
+    private TArray<FString> WardrobeRecords;
+
+    UPROPERTY(Replicated, Transient)
+    TArray<FWSWardrobeState> WardrobeStates;
+
+    FWSWardrobeRecord GetWardrobeRecord(const FString& Key) const
+    {
+        const FString Prefix = f"{Key}	";
+        for (const FString& Line : WardrobeRecords)
+        {
+            if (!Line.StartsWith(Prefix))
+                continue;
+            FWSWardrobeRecord R;
+            if (WSWardrobe::ParseRecord(Line, R))
+                return R;
+        }
+        return WSWardrobe::NewRecord(Key);
+    }
+
+    void SetWardrobeRecord(const FWSWardrobeRecord& R)
+    {
+        const FString Line = WSWardrobe::FormatRecord(R);
+        const FString Prefix = f"{R.Key}	";
+        for (int i = 0; i < WardrobeRecords.Num(); i++)
+        {
+            if (WardrobeRecords[i].StartsWith(Prefix))
+            {
+                WardrobeRecords[i] = Line;
+                MarkSaveGameDirty();
+                return;
+            }
+        }
+        WardrobeRecords.Add(Line);
+        MarkSaveGameDirty();
+    }
+
     UPROPERTY(Replicated, Transient)
     bool bFamiliarSalvageEnabled = false;
 

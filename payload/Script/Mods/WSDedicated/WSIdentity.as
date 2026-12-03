@@ -327,6 +327,13 @@ class UWSIdentityComponent : UHercActorComponent
         WSChat::ServerSay(Cast<APlayerController>(Owner), Text);
     }
 
+    // 0.0.63: gear sets and cosmetics (see WSWardrobe). Named to sort after WSClientVersionMismatch.
+    UFUNCTION(Server)
+    void WSServerWardrobe(int Op, int Index, FString Text)
+    {
+        WSWardrobe::ServerHandle(Cast<APlayerController>(Owner), Op, Index, Text.Left(200));
+    }
+
     // Why the server is about to disconnect this game (shown on the main menu).
     UFUNCTION(Client)
     void WSClientKickReason(FString Reason)

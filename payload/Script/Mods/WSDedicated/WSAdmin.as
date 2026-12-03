@@ -312,7 +312,10 @@ namespace WSAdmin
                 TArray<float> Area;
                 for (int i = 2; i < Args.Num() && i < 6; i++)
                     Area.Add(float(String::Conv_StringToDouble(Args[i])));
-                Survey.Start(Args.Num() >= 2 ? float(String::Conv_StringToDouble(Args[1])) : 30000.0, Area);
+                if (Args.Num() >= 2 && Args[1] == "wide")
+                    Survey.StartWide(Args.Num() >= 3 ? float(String::Conv_StringToDouble(Args[2])) : 200000.0, Args.Num() >= 4 ? float(String::Conv_StringToDouble(Args[3])) : 250000.0);
+                else
+                    Survey.Start(Args.Num() >= 2 ? float(String::Conv_StringToDouble(Args[1])) : 30000.0, Area);
             }
         }
         else if (Cmd == "worldscan")

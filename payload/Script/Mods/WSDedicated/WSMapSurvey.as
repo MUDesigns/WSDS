@@ -45,8 +45,53 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
         ExportDir = WSDS::Param("WSExportMap", "");
     }
 
+    // Wide survey (admin `mapsurvey wide <radiusCm> <stepCm>`): the viewpoint loads everything within RadiusCm in 3D
+    // (its own streaming shape instead of the grids' loading ranges), walked over the whole map square at two heights
+    // (islands, and the areas far below them) - also finds islands and caves far from any landmark.
+    private float WideRadius = 0;
+
+    void StartWide(float RadiusCm, float StepCm)
+    {
+        TArray<AWorldMap> Maps;
+        GetAllActorsOfClass(Maps);
+        if (Maps.Num() == 0)
+        {
+            WSAdmin::Result(false, "mapsurvey", "no world map actor");
+            return;
+        }
+        LogPortals();
+        for (const FStaticWorldMapElement& Element : Maps[0].StaticMapElements)
+            LogCatalog("landmark", Element.UniqueId.ToString(), Element.ActorTransform.GetLocation(), "StaticMapElement", Element.Info.Generic.Name.ToString());
+        WideRadius = Math::Clamp(RadiusCm, 50000.0, 500000.0);
+        const float Step = Math::Clamp(StepCm, 50000.0, 600000.0);
+        const FVector Min = FVector(Maps[0].UpperLeftBound.X, Maps[0].UpperLeftBound.Y, 0);
+        const FVector Max = Min + FVector(Maps[0].LevelSize.X, Maps[0].LevelSize.Y, 0);
+        TArray<float> Heights;
+        Heights.Add(80000);    // islands
+        Heights.Add(-300000);  // caves and dungeons far below
+        Points.Empty();
+        int Row = 0;
+        for (const float Z : Heights)
+        {
+            for (float Y = Min.Y + Step * 0.5; Y < Max.Y; Y += Step)
+            {
+                TArray<FVector> RowPoints;
+                for (float X = Min.X + Step * 0.5; X < Max.X; X += Step)
+                    RowPoints.Add(FVector(X, Y, Z));
+                for (int i = 0; i < RowPoints.Num(); i++)
+                    Points.Add(RowPoints[Row % 2 == 1 ? RowPoints.Num() - 1 - i : i]);
+                Row++;
+            }
+        }
+        PointIndex = -1;
+        bRunning = true;
+        WSDS::Info(f"mapsurvey wide: {Points.Num()} points, loading radius {int(WideRadius)} cm, step {int(Step)} cm");
+        NextPoint();
+    }
+
     void Start(float InStepCm, const TArray<float>& Area)
     {
+        WideRadius = 0;
         const float StepCm = Math::Clamp(InStepCm, 5000.0, 200000.0); // 0 or junk would never finish
         TArray<AWorldMap> Maps;
         GetAllActorsOfClass(Maps);
@@ -163,12 +208,21 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
         }
         // The world streams in 3D: stand at the height of gatherables already seen around this spot (trees load
         // from ~400 m away, so the ground height is usually known), else the nearest landmark's.
-        Points[PointIndex] = AtGroundHeight(Points[PointIndex]);
+        if (WideRadius <= 0)
+            Points[PointIndex] = AtGroundHeight(Points[PointIndex]);
         // A headless host's own viewpoint does not stream the world; the game's teleport preload beacon does.
         if (Beacon == nullptr)
             Beacon = Cast<ATeleportPreloadBeacon>(SpawnActor(ATeleportPreloadBeacon, Points[PointIndex], FRotator::ZeroRotator));
         else
             Beacon.SetActorLocation(Points[PointIndex]);
+        if (Beacon != nullptr && WideRadius > 0 && Beacon.StreamingSourceComp.Shapes.Num() != 1)
+        {
+            FStreamingSourceShape Shape;
+            Shape.bUseGridLoadingRange = false;
+            Shape.Radius = WideRadius;
+            Beacon.StreamingSourceComp.Shapes.Empty();
+            Beacon.StreamingSourceComp.Shapes.Add(Shape);
+        }
         PointTime = 0;
         CheckTime = 0;
         LastCount = -1;
@@ -233,7 +287,7 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
         LastCount = Count;
         // Move on once the game reports this spot fully loaded and the loaded set has settled (max 25 s).
         const bool bReady = PointTime >= 1.0 && Loading::CheckPartition(this, Points[PointIndex]);
-        if ((bReady && StableChecks >= 2) || PointTime >= 25.0)
+        if ((bReady && StableChecks >= 2) || PointTime >= (WideRadius > 0 ? 120.0 : 25.0))
         {
             Log(n"WSDS", f"[WSDS-SURVEYPT] {PointIndex} loaded={Count} maxDist={int(MaxDist)} t={PointTime:.1} gather={GatherFound}");
             NextPoint();
@@ -305,6 +359,8 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
     private TArray<UClass> Creatures;
     private TArray<FString> SeenTables;
     private TSet<FString> SeenAreas;
+    int SpawnersFromSettings = 0;
+    int PlacedCreatures = 0;
 
     private FString TimeOf(USpawnerCondition C) const
     {
@@ -381,7 +437,20 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
             }
             const int Offset = S.GetLevelOffset();
             TArray<FString> Entries;
-            for (auto Budget : S.GetResolvedEntryBudget())
+            // The resolved budget can be empty until a player comes near: then use the spawner's own entries
+            // (count = the entry's budget, 0 when it spawns by density).
+            TMap<TSubclassOf<AActor>, int> Budgets = S.GetResolvedEntryBudget();
+            bool bFromSettings = false;
+            if (Budgets.Num() == 0)
+            {
+                for (auto Pair : Settings.Entries)
+                {
+                    const int Upper = Pair.Value.SpawnBudgetMethod == ESpawnBudgetMethod::Absolute ? Pair.Value.SpawnBudget.UpperBound.Value : 0;
+                    Budgets.Add(Pair.Key, Math::Max(0, Upper));
+                }
+                bFromSettings = Budgets.Num() > 0;
+            }
+            for (auto Budget : Budgets)
             {
                 UClass C = Budget.Key.Get();
                 if (C == nullptr)
@@ -405,7 +474,12 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
                 Entries.Add(f"{C.GetPathName()},{LvMin},{LvMax},{Budget.Value},{Time}");
             }
             if (Entries.Num() == 0)
+            {
+                Log(n"WSDS", f"[WSDS-SPAWNSKIP] {ActorName}|{S.Class.GetName()}|{int(S.GetActorLocation().X)}|{int(S.GetActorLocation().Y)}|{int(S.GetActorLocation().Z)}|no entries");
                 continue;
+            }
+            if (bFromSettings)
+                SpawnersFromSettings++;
             // The spawn area is the spline outline: its centre and how far it reaches.
             FVector Center = S.GetActorLocation();
             float Radius = 0;
@@ -422,6 +496,21 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
             }
             const FString Joined = WSWorldLoot::Join(Entries, ";");
             Log(n"WSDS", f"[WSDS-SPAWNER] {ActorName}|{S.Class.GetName()}|{int(Center.X)}|{int(Center.Y)}|{int(Center.Z)}|{int(Radius)}|{int(S.GetCooldownDuration())}|{Joined}");
+        }
+        // Creatures placed in the level by hand (not by a spawner): one "spawner" each.
+        TArray<ANPCBase> Npcs;
+        GetAllActorsOfClass(Npcs);
+        for (ANPCBase N : Npcs)
+        {
+            const FString ActorName = N.GetName().ToString();
+            if (!ActorName.Contains("_UAID_") || SeenSpawners.Contains(ActorName))
+                continue;
+            SeenSpawners.Add(ActorName);
+            NoteCreature(N.Class);
+            const int Level = N.AbilityComp != nullptr ? N.AbilityComp.Level : 1;
+            const FVector L = N.GetActorLocation();
+            PlacedCreatures++;
+            Log(n"WSDS", f"[WSDS-SPAWNER] {ActorName}|Placed|{int(L.X)}|{int(L.Y)}|{int(L.Z)}|0|0|{N.Class.GetPathName()},{Level},{Level},1,");
         }
         TArray<ADungeonArea> Areas;
         GetAllActorsOfClass(Areas);
@@ -502,7 +591,7 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
             const FString IName = Item.DisplayName.ToString().Replace("|", "/");
             Log(n"WSDS", f"[WSDS-ITEMDEF] {Tag}|{IName}|{Item.Icon.Image.ToString()}");
         }
-        WSDS::Info(f"world tables: {Creatures.Num()} creatures, {SeenTables.Num()} item tables, {Items.Num()} items");
+        WSDS::Info(f"world tables: {Creatures.Num()} creatures, {SeenTables.Num()} item tables, {Items.Num()} items; {SpawnersFromSettings} area spawners from their settings, {PlacedCreatures} placed creatures");
     }
 
     private void CollectItems(const FString& Loot, TArray<FString>& Items)
