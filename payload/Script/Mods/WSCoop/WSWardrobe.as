@@ -1,18 +1,18 @@
 // WitchspireCoopOverhaul - gear sets and cosmetics.
 //
 // Gear sets: three named sets of the character panel's equipment (hat, robe, amulet, two rings, two trinkets and the
-// broom). A set remembers what was worn while it was the active set. Picking another set puts the gear you wear back
-// in your bag and equips that set's items from the bag; an item that is no longer in the bag is skipped (the set still
-// remembers it). A set picked for the first time starts as a copy of what you wear. Click the active set to rename it.
-// Weapons (hotbar) and familiars are not part of a set.
+// broom). Each set owns its items, separate from the bag: what you equip while a set is worn belongs to that set.
+// Picking another set stores the worn gear with its set (on the server, saved with the world) and equips the other
+// set's gear, so an item is only ever in one set. A set picked for the first time is empty. Click the active set to
+// rename it. Weapons (hotbar) and familiars are not part of a set.
 //
 // Cosmetics: a hat look and a robe look that show instead of the real ones; stats always come from the real gear.
 // Put an item from the bag on a cosmetic slot to wear its look (the item stays in the bag); click the slot again to
 // forget the look. The eye button next to a slot shows the real gear again without forgetting the look. Every player
 // sees everyone's cosmetics (each game swaps the character part locally, like the game does for equipment).
 //
-// Server: per player records in AWSCoopManager.WardrobeRecords (saved with the world, by player key), online players'
-// state in AWSCoopManager.WardrobeStates (replicated). Requests: UWSIdentityComponent.WSServerWardrobe(Op, Index,
+// Server: per player records in AWSCoopManager.WardrobeRecords (saved with the world, by player key), the other sets'
+// items in a hidden chest (AWSWardrobeVault), online players' state in AWSCoopManager.WardrobeStates (replicated). Requests: UWSIdentityComponent.WSServerWardrobe(Op, Index,
 // Text). Setting Coop.Wardrobe.
 
 struct FWSWardrobeState
@@ -39,12 +39,6 @@ struct FWSWardrobeRecord
     TArray<bool> Shown;
 };
 
-struct FWSWardrobePending
-{
-    // Per gear slot: a set item that was not in the bag when the set was put on, and what was worn in its place.
-    TArray<FString> Ref;
-    TArray<FString> Worn;
-};
 
 namespace WSWardrobe
 {
@@ -421,8 +415,8 @@ namespace WSWardrobe
     // The items of a set, one line each, for tooltips.
     FString SetSummary(const FString& Set)
     {
-        if (Set == "-")
-            return "Not used yet: it starts as a copy of what you wear.";
+        if (Set == "-" || Set.IsEmpty())
+            return "No gear in this set yet.";
         const TArray<FString> Slots = DecodeSet(Set);
         FString Out;
         for (int i = 0; i < NumGear; i++)
@@ -433,7 +427,7 @@ namespace WSWardrobe
                 Out += "\n";
             Out += f"{GearSlotName(i)}: {ItemName(FingerprintTag(Slots[i]))}";
         }
-        return Out.IsEmpty() ? "No gear." : Out;
+        return Out.IsEmpty() ? "No gear in this set yet." : Out;
     }
 
     // ---------------- requests ----------------
@@ -484,10 +478,11 @@ namespace WSWardrobe
 }
 
 // Server: gear set swaps, names and cosmetic choices; keeps the replicated state of online players current.
+// Every set owns its items: the worn set is what the player has equipped, the other sets' items wait in
+// a hidden chest, AWSWardrobeVault (saved with the world like any chest, never in the bag), so an item is only ever in one set.
 UCLASS()
 class UWSWardrobeServer : UScriptWorldSubsystem
 {
-    private TMap<FString, FWSWardrobePending> Pending;
     private TMap<APlayerController, float> LastSwitch;
     private float Clock = 0;
     private bool bFlagSet = false;
@@ -504,13 +499,49 @@ class UWSWardrobeServer : UScriptWorldSubsystem
         {
             Manager.bWardrobeEnabled = WSWardrobe::Enabled();
             bFlagSet = true;
-            WSCoop::Info(f"Wardrobe: gear sets and cosmetics {Manager.bWardrobeEnabled}");
+            WSCoop::Info(f"Wardrobe: gear sets and cosmetics {Manager.bWardrobeEnabled}; {Manager.WardrobeStoredCount()} stored set items");
         }
         Clock += DeltaTime;
         if (Clock < 1.0)
             return;
         Clock = 0;
+        Checks++;
+        if (Checks == 15)
+        {
+            UInventoryComponent Vault = Manager.WardrobeInventory(false);
+            if (Vault != nullptr)
+            {
+                const int Pruned = Manager.WardrobePrune();
+                WSCoop::Info(f"Wardrobe: vault holds {Vault.GetAllItemStacks().Num()} items (capacity {Vault.GetCapacity()}, {Manager.WardrobeStoredCount()} listed, {Pruned} stale entries dropped)");
+            }
+            else
+                WSCoop::Info(f"Wardrobe: no vault yet ({Manager.WardrobeStoredCount()} listed)");
+        }
         SyncStates();
+    }
+
+    private int Checks = 0;
+
+    // The sets' contents as "gear=fingerprint;..." strings: the worn set from the equipment, the others from storage.
+    private void FillSets(AWSCoopManager Manager, APlayerCharacter Player, const FString& Key, FWSWardrobeRecord& R)
+    {
+        for (int Set = 0; Set < WSWardrobe::NumSets; Set++)
+        {
+            TArray<FString> Slots;
+            for (int g = 0; g < WSWardrobe::NumGear; g++)
+            {
+                UItemStack Stack = nullptr;
+                if (Set == R.Active)
+                {
+                    UHercEquipmentInstance Inst = Player.EquipmentComp != nullptr ? Player.EquipmentComp.GetEquipmentAtSlot(WSWardrobe::GearSlot(g)) : nullptr;
+                    Stack = Inst != nullptr ? Inst.ItemStack : nullptr;
+                }
+                else
+                    Stack = Manager.WardrobeStoredStack(Key, Set, g);
+                Slots.Add(WSWardrobe::Fingerprint(Stack));
+            }
+            R.Sets[Set] = WSWardrobe::EncodeSet(Slots);
+        }
     }
 
     // Online players' state for every game (only entries that changed are touched).
@@ -522,35 +553,41 @@ class UWSWardrobeServer : UScriptWorldSubsystem
             return;
         bool bChanged = false;
         TArray<APlayerState> Online;
-        if (Manager.bWardrobeEnabled)
+        for (APlayerState PS : GameState.PlayerArray)
         {
-            for (APlayerState PS : GameState.PlayerArray)
+            APlayerCharacter Player = PS != nullptr ? Cast<APlayerCharacter>(PS.GetPawn()) : nullptr;
+            if (Player == nullptr)
+                continue;
+            const FString Key = WSCoop::PlayerKey(Player);
+            if (Key.IsEmpty())
+                continue;
+            if (!Manager.bWardrobeEnabled)
             {
-                APlayerCharacter Player = PS != nullptr ? Cast<APlayerCharacter>(PS.GetPawn()) : nullptr;
-                if (Player == nullptr)
+                // Turned off: stored set items go back to their owner's bag (as far as it has room).
+                if (Manager.WardrobeHasStored(Key))
+                    ReturnStored(Manager, Player, Key);
+                continue;
+            }
+            Online.Add(PS);
+            FWSWardrobeRecord R = Manager.GetWardrobeRecord(Key);
+            FillSets(Manager, Player, Key, R);
+            const FWSWardrobeState Want = WSWardrobe::StateOf(R, PS);
+            bool bFound = false;
+            for (int i = 0; i < Manager.WardrobeStates.Num(); i++)
+            {
+                if (Manager.WardrobeStates[i].Owner != PS)
                     continue;
-                const FString Key = WSCoop::PlayerKey(Player);
-                if (Key.IsEmpty())
-                    continue;
-                Online.Add(PS);
-                const FWSWardrobeState Want = WSWardrobe::StateOf(Manager.GetWardrobeRecord(Key), PS);
-                bool bFound = false;
-                for (int i = 0; i < Manager.WardrobeStates.Num(); i++)
+                bFound = true;
+                if (!WSWardrobe::SameState(Manager.WardrobeStates[i], Want))
                 {
-                    if (Manager.WardrobeStates[i].Owner != PS)
-                        continue;
-                    bFound = true;
-                    if (!WSWardrobe::SameState(Manager.WardrobeStates[i], Want))
-                    {
-                        Manager.WardrobeStates[i] = Want;
-                        bChanged = true;
-                    }
-                }
-                if (!bFound)
-                {
-                    Manager.WardrobeStates.Add(Want);
+                    Manager.WardrobeStates[i] = Want;
                     bChanged = true;
                 }
+            }
+            if (!bFound)
+            {
+                Manager.WardrobeStates.Add(Want);
+                bChanged = true;
             }
         }
         for (int i = Manager.WardrobeStates.Num() - 1; i >= 0; --i)
@@ -563,6 +600,39 @@ class UWSWardrobeServer : UScriptWorldSubsystem
         }
         if (bChanged)
             Manager.ForceNetUpdate();
+    }
+
+    private void ReturnStored(AWSCoopManager Manager, APlayerCharacter Player, const FString& Key)
+    {
+        int Returned = 0;
+        int Left = 0;
+        for (int Set = 0; Set < WSWardrobe::NumSets; Set++)
+        {
+            for (int g = 0; g < WSWardrobe::NumGear; g++)
+            {
+                UItemStack Stack = Manager.WardrobeStoredStack(Key, Set, g);
+                if (Stack == nullptr)
+                    continue;
+                if (Player.InventoryComp == nullptr || !Player.InventoryComp.CanAddItemStack(Stack))
+                {
+                    Left++;
+                    continue;
+                }
+                Manager.WardrobeInventory(false).RemoveItemStack(Stack);
+                Manager.WardrobeForget(Key, Set, g);
+                Manager.WardrobeDirty();
+                Player.InventoryComp.AddItemStack(Stack);
+                Returned++;
+            }
+        }
+        if (Returned > 0)
+        {
+            FString Message = f"Gear sets are turned off on this server: {Returned} item(s) from your other sets are back in your bag.";
+            if (Left > 0)
+                Message += f" {Left} more come back when your bag has room.";
+            WSCoop::Notify(Player, Message, "Gear sets");
+            WSCoop::Info(f"Wardrobe: returned {Returned} stored set items to '{WSCoop::PlayerName(Player)}' ({Left} left)");
+        }
     }
 
     void Handle(APlayerController PC, int Op, int Index, const FString& Text)
@@ -590,7 +660,12 @@ class UWSWardrobeServer : UScriptWorldSubsystem
             if (LastSwitch.Find(PC, Last) && Now - Last < 0.5)
                 return;
             LastSwitch.Add(PC, Now);
-            SwitchSet(Player, Key, R, Index);
+            if (!Player.IsAlive())
+            {
+                WSCoop::Notify(Player, "You can't change gear sets while you are down.", "Gear sets");
+                return;
+            }
+            SwitchSet(Manager, Player, Key, R, Index);
         }
         else if (Op == WSWardrobe::OpRename)
         {
@@ -655,164 +730,120 @@ class UWSWardrobeServer : UScriptWorldSubsystem
         return false;
     }
 
-    private FString WornFingerprint(APlayerCharacter Player, int Slot)
+    // Debug (-WSWardrobeDebug): every bag gear stack, every equipped item and every stored set item with its object.
+    void DumpItems(AWSCoopManager Manager, APlayerCharacter Player, const FString& Key, const FString& When)
     {
-        UHercEquipmentInstance Inst = Player.EquipmentComp.GetEquipmentAtSlot(WSWardrobe::GearSlot(Slot));
-        return Inst != nullptr ? WSWardrobe::Fingerprint(Inst.ItemStack) : "";
-    }
-
-    // What the player wears now as a set string. A set item that was missing when the set was put on stays in the
-    // set as long as the slot still holds what was worn in its place then.
-    private FString RecordWorn(APlayerCharacter Player, const FString& Key, bool bKeepMissing)
-    {
-        FWSWardrobePending P;
-        const bool bPending = bKeepMissing && Pending.Find(Key, P);
-        TArray<FString> Slots;
-        for (int i = 0; i < WSWardrobe::NumGear; i++)
+        if (!System::ParseParam(System::GetCommandLine(), "WSWardrobeDebug"))
+            return;
+        FString Bag;
+        for (UItemStack S : Player.InventoryComp.GetAllItemStacks())
         {
-            FString Fp = WornFingerprint(Player, i);
-            if (bPending && P.Ref.IsValidIndex(i) && !P.Ref[i].IsEmpty() && Fp == P.Worn[i])
-                Fp = P.Ref[i];
-            Slots.Add(Fp);
-        }
-        return WSWardrobe::EncodeSet(Slots);
-    }
-
-    private UItemStack FindInBag(UInventoryComponent Inventory, const FString& Want)
-    {
-        UItemStack Best = nullptr;
-        int BestScore = 0;
-        for (UItemStack Stack : Inventory.GetAllItemStacks())
-        {
-            if (Stack == nullptr)
+            if (S == nullptr || S.GetItemDefinition() == nullptr)
                 continue;
-            const int Score = WSWardrobe::MatchScore(Want, WSWardrobe::Fingerprint(Stack));
-            if (Score > BestScore)
+            const UItemFragment_Equipment Eq = S.GetItemDefinition().GetFragment_Equipment();
+            if (Eq == nullptr || !Eq.IsGenericEquipment())
+                continue;
+            const FString T = S.GetItemTag().ToString();
+            Bag += f" [{S.GetSlot()}:{T}:{S.GetName()}]";
+        }
+        FString Worn;
+        for (UHercEquipmentInstance Inst : Player.EquipmentComp.GetAllEquippedItems())
+        {
+            if (Inst == nullptr || Inst.ItemStack == nullptr)
+                continue;
+            const FString Where = Inst.GetEquippedSlot().ToString();
+            const FString T = Inst.ItemStack.GetItemTag().ToString();
+            Worn += f" [{Where}:{T}:{Inst.ItemStack.GetName()}]";
+        }
+        FString Stored;
+        for (int Set = 0; Set < WSWardrobe::NumSets; Set++)
+        {
+            for (int g = 0; g < WSWardrobe::NumGear; g++)
             {
-                Best = Stack;
-                BestScore = Score;
+                UItemStack S = Manager.WardrobeStoredStack(Key, Set, g);
+                if (S == nullptr)
+                    continue;
+                const FString T = S.GetItemTag().ToString();
+                const int Shown = Set + 1;
+                Stored += f" [set{Shown}/{g}:{T}:{S.GetName()}:slot{S.GetSlot()}]";
             }
         }
-        return Best;
+        WSCoop::Info(f"Wardrobe items {When}: bag{Bag} | worn{Worn} | stored{Stored}");
     }
 
-    void SwitchSet(APlayerCharacter Player, const FString& Key, FWSWardrobeRecord& R, int To)
+    void SwitchSet(AWSCoopManager Manager, APlayerCharacter Player, const FString& Key, FWSWardrobeRecord& R, int To)
     {
-        UInventoryComponent Inventory = Player.InventoryComp;
         UEquipmentComponent Equipment = Player.EquipmentComp;
-        if (Inventory == nullptr || Equipment == nullptr)
+        UInventoryComponent Storage = Manager.WardrobeInventory(true);
+        if (Equipment == nullptr || Storage == nullptr)
             return;
         const int From = R.Active;
-        R.Sets[From] = RecordWorn(Player, Key, true);
-        const FString WornNow = RecordWorn(Player, Key, false);
-        Pending.Remove(Key);
-        if (R.Sets[To] == "-")
+        DumpItems(Manager, Player, Key, f"before switch {From + 1} -> {To + 1}");
+        int Stored = 0;
+        int Equipped = 0;
+        int Failed = 0;
+        for (int g = 0; g < WSWardrobe::NumGear; g++)
         {
-            R.Sets[To] = WornNow;
-            R.Active = To;
-            WSCoop::Notify(Player, f"{R.Names[To]} starts as a copy of your gear. What you equip now is remembered in it.", "Gear sets");
-            WSCoop::Info(f"Wardrobe: '{WSCoop::PlayerName(Player)}' started set {To + 1} as a copy of set {From + 1}");
-            return;
-        }
-        const TArray<FString> Want = WSWardrobe::DecodeSet(R.Sets[To]);
-        TArray<FString> Missing;
-        TArray<FString> NoRoom;
-        FWSWardrobePending NewPending;
-        int Moved = 0;
-        for (int s = 0; s < WSWardrobe::NumGear; s++)
-        {
-            NewPending.Ref.Add("");
-            NewPending.Worn.Add("");
-        }
-        for (int s = 0; s < WSWardrobe::NumGear; s++)
-        {
-            const FGameplayTag SlotTag = WSWardrobe::GearSlot(s);
+            const FGameplayTag SlotTag = WSWardrobe::GearSlot(g);
             UHercEquipmentInstance Cur = Equipment.GetEquipmentAtSlot(SlotTag);
             UItemStack CurStack = Cur != nullptr ? Cur.ItemStack : nullptr;
-            const FString WantFp = Want[s];
-            if (WantFp.IsEmpty())
+            UItemStack NewStack = Manager.WardrobeStoredStack(Key, To, g);
+            if (CurStack == nullptr && NewStack == nullptr)
+                continue;
+            int FreeAt = -1;
+            if (NewStack != nullptr)
             {
-                if (CurStack == nullptr)
-                    continue;
-                if (!Inventory.CanAddItemStack(CurStack))
-                {
-                    NoRoom.Add(CurStack.GetDisplayName().ToString());
-                    continue;
-                }
+                FreeAt = NewStack.GetSlot();
+                Storage.RemoveItemStack(NewStack);
+                Manager.WardrobeForget(Key, To, g);
+                Manager.WardrobeDirty();
+            }
+            if (Cur != nullptr)
                 Equipment.UnequipItem(Cur);
-                Inventory.AddItemStack(CurStack);
-                Moved++;
-                continue;
-            }
-            if (CurStack != nullptr && WSWardrobe::MatchScore(WantFp, WSWardrobe::Fingerprint(CurStack)) == 3)
-                continue;
-            UItemStack Found = FindInBag(Inventory, WantFp);
-            // A ring or trinket may sit in the other ring / trinket slot (one that is not done yet).
-            const int Twin = WSWardrobe::TwinSlot(s);
-            UHercEquipmentInstance TwinInst = nullptr;
-            if (Twin > s)
+            if (NewStack != nullptr)
             {
-                UHercEquipmentInstance Other = Equipment.GetEquipmentAtSlot(WSWardrobe::GearSlot(Twin));
-                const int TwinScore = Other != nullptr ? WSWardrobe::MatchScore(WantFp, WSWardrobe::Fingerprint(Other.ItemStack)) : 0;
-                const int BagScore = Found != nullptr ? WSWardrobe::MatchScore(WantFp, WSWardrobe::Fingerprint(Found)) : 0;
-                if (TwinScore > BagScore)
-                    TwinInst = Other;
-            }
-            if (Found == nullptr && TwinInst == nullptr)
-            {
-                Missing.Add(WSWardrobe::ItemName(WSWardrobe::FingerprintTag(WantFp)));
-                NewPending.Ref[s] = WantFp;
-                continue;
-            }
-            if (TwinInst != nullptr)
-            {
-                UItemStack TwinStack = TwinInst.ItemStack;
-                Equipment.UnequipItem(TwinInst);
-                if (Cur != nullptr)
-                    Equipment.UnequipItem(Cur);
-                Equipment.EquipItem(TwinStack, SlotTag);
-                if (CurStack != nullptr)
-                    Equipment.EquipItem(CurStack, WSWardrobe::GearSlot(Twin));
-            }
-            else
-            {
-                const int BagSlot = Found.GetSlot();
-                Inventory.RemoveItemStack(Found);
-                if (Cur != nullptr)
-                    Equipment.UnequipItem(Cur);
-                Equipment.EquipItem(Found, SlotTag);
-                if (CurStack != nullptr)
+                Equipment.EquipItem(NewStack, SlotTag);
+                UHercEquipmentInstance Now = Equipment.GetEquipmentAtSlot(SlotTag);
+                if (Now != nullptr && Now.ItemStack == NewStack)
+                    Equipped++;
+                else
                 {
-                    CurStack.SetSlot(BagSlot);
-                    Inventory.AddItemStack(CurStack);
+                    // Not equipped: keep it with its set.
+                    Failed++;
+                    WSCoop::Info(f"Wardrobe: could not equip {NewStack.GetItemTag().ToString()} from set {To + 1}");
+                    if (!Manager.WardrobeStore(Key, To, g, NewStack, FreeAt))
+                        Player.InventoryComp.DropItemStack(NewStack);
+                    FreeAt = -1;
                 }
             }
-            Moved++;
+            if (CurStack != nullptr)
+            {
+                if (Manager.WardrobeStore(Key, From, g, CurStack, FreeAt))
+                    Stored++;
+                else
+                {
+                    // Never lose it: back in the bag, or on the ground if the bag is full.
+                    Failed++;
+                    if (Player.InventoryComp.CanAddItemStack(CurStack))
+                        Player.InventoryComp.AddItemStack(CurStack);
+                    else
+                        Player.InventoryComp.DropItemStack(CurStack);
+                }
+            }
         }
-        bool bAnyPending = false;
-        for (int s = 0; s < WSWardrobe::NumGear; s++)
-        {
-            if (NewPending.Ref[s].IsEmpty())
-                continue;
-            NewPending.Worn[s] = WornFingerprint(Player, s);
-            bAnyPending = true;
-        }
-        if (bAnyPending)
-            Pending.Add(Key, NewPending);
         R.Active = To;
-        FString Message = f"Now wearing {R.Names[To]}.";
-        if (Missing.Num() > 0)
-        {
-            const FString List = WSWardrobe::JoinList(Missing);
-            Message += f" Not in your bag: {List}.";
-        }
-        if (NoRoom.Num() > 0)
-        {
-            const FString List = WSWardrobe::JoinList(NoRoom);
-            Message += f" No room in your bag for: {List}.";
-        }
+        FString Message;
+        if (Equipped == 0)
+            Message = f"{R.Names[To]} is empty: equip gear from your bag for it.";
+        else
+            Message = f"Now wearing {R.Names[To]}.";
+        if (Stored > 0)
+            Message += f" Your {R.Names[From]} gear is kept with that set.";
+        if (Failed > 0)
+            Message += f" {Failed} item(s) could not be stored and went to your bag.";
         WSCoop::Notify(Player, Message, "Gear sets");
-        WSCoop::Info(f"Wardrobe: '{WSCoop::PlayerName(Player)}' switched set {From + 1} -> {To + 1} ({Moved} slots changed, {Missing.Num()} missing, {NoRoom.Num()} no room)");
+        WSCoop::Info(f"Wardrobe: '{WSCoop::PlayerName(Player)}' switched set {From + 1} -> {To + 1} ({Stored} stored, {Equipped} equipped, {Failed} failed)");
+        DumpItems(Manager, Player, Key, f"after switch {From + 1} -> {To + 1}");
     }
 }
 
@@ -1338,9 +1369,9 @@ class UWSWardrobeView : UScriptWorldSubsystem
             if (bActive && bLooksView)
                 Tip = f"{Name} (worn now)\nClick to go back to your gear.\n\n{Items}";
             else if (bActive)
-                Tip = f"{Name} (worn now)\nWhat you equip is remembered in this set. Click to rename it.";
+                Tip = f"{Name} (worn now)\nWhat you equip belongs to this set. Click to rename it.";
             else
-                Tip = f"{Name}\nClick to put this set on.\n\n{Items}";
+                Tip = f"{Name}\nClick to put this set on (your worn gear stays with its own set).\n\n{Items}";
             SetButtons[i].SetToolTipText(FText::FromString(Tip));
         }
         LooksButton.SetBackgroundColor(bLooksView ? FLinearColor(0.55, 0.35, 0.95, 1.0) : FLinearColor(0.08, 0.06, 0.14, 0.85));
@@ -1471,5 +1502,43 @@ class UWSWardrobeView : UScriptWorldSubsystem
     void TestRename(int Index, const FString& Name)
     {
         WSWardrobe::Send(WSWardrobe::OpRename, Index, Name);
+    }
+}
+
+// The hidden chest that holds the items of everyone's sets that are not worn. A chest, because chests keep their items
+// in the world save (graves are the same kind of actor and are also placed while the game runs). Far below the map,
+// hidden and without a mesh, so nobody can see or open it.
+UCLASS()
+class AWSWardrobeVault : AWorldChestActor
+{
+    default InventoryComponent.BaseCapacity = 2000;
+    default bHidden = true;
+    default SetActorEnableCollision(false);
+
+    UInventoryComponent Storage()
+    {
+        return InventoryComponent;
+    }
+
+    UFUNCTION(BlueprintOverride)
+    void BeginPlay()
+    {
+        SetActorHiddenInGame(true);
+        SetActorEnableCollision(false);
+    }
+
+    UFUNCTION(BlueprintOverride)
+    void ActorLoaded()
+    {
+        Super::ActorLoaded();
+        WSCoop::Info(f"Wardrobe: vault loaded with {InventoryComponent.GetAllItemStacks().Num()} items");
+    }
+}
+
+namespace AWSWardrobeVault
+{
+    FVector Spot()
+    {
+        return FVector(0, 0, -900000);
     }
 }

@@ -429,6 +429,172 @@ class AWSCoopManager : AGameManager
     UPROPERTY(Replicated, Transient)
     TArray<FWSWardrobeState> WardrobeStates;
 
+    // Items of the sets that are not worn wait in a hidden chest (AWSWardrobeVault: chests keep their items in the
+    // world save, this manager's own properties only). Each is listed in WardrobeSlots as
+    // "<playerKey>|<set>|<gear slot>|<vault slot>".
+    private AWSWardrobeVault WardrobeVault;
+
+    // The vault's inventory; with bCreate the server places the vault when there is none yet (only when it is first
+    // needed, long after the world save has been loaded, so a saved vault is never doubled).
+    UInventoryComponent WardrobeInventory(bool bCreate)
+    {
+        if (!IsValid(WardrobeVault))
+        {
+            WardrobeVault = nullptr;
+            TArray<AWSWardrobeVault> Found;
+            GetAllActorsOfClass(Found);
+            int Best = -1;
+            for (AWSWardrobeVault V : Found)
+            {
+                const int N = V.Storage().GetAllItemStacks().Num();
+                if (N > Best)
+                {
+                    Best = N;
+                    WardrobeVault = V;
+                }
+            }
+            if (Found.Num() > 1)
+                WSCoop::Info(f"Wardrobe: {Found.Num()} vaults found, using the one with {Best} items");
+            if (WardrobeVault == nullptr && bCreate && System::IsServer())
+            {
+                WardrobeVault = Cast<AWSWardrobeVault>(SpawnActor(AWSWardrobeVault, AWSWardrobeVault::Spot()));
+                WSCoop::Info(f"Wardrobe: vault placed ({WardrobeVault != nullptr})");
+            }
+        }
+        return WardrobeVault != nullptr ? WardrobeVault.Storage() : nullptr;
+    }
+
+    void WardrobeDirty()
+    {
+        if (WardrobeVault != nullptr)
+            WardrobeVault.MarkSaveGameDirty();
+        MarkSaveGameDirty();
+    }
+
+    UPROPERTY(SaveGame)
+    private TArray<FString> WardrobeSlots;
+
+    private int WardrobeFind(const FString& Key, int Set, int Gear) const
+    {
+        const FString Prefix = f"{Key}|{Set}|{Gear}|";
+        for (int i = 0; i < WardrobeSlots.Num(); i++)
+        {
+            if (WardrobeSlots[i].StartsWith(Prefix))
+                return i;
+        }
+        return -1;
+    }
+
+    UItemStack WardrobeStoredStack(const FString& Key, int Set, int Gear)
+    {
+        const int i = WardrobeFind(Key, Set, Gear);
+        UInventoryComponent WardrobeStorage = i >= 0 ? WardrobeInventory(false) : nullptr;
+        if (i < 0 || WardrobeStorage == nullptr)
+            return nullptr;
+        TArray<FString> F;
+        WardrobeSlots[i].ParseIntoArray(F, "|", false);
+        if (F.Num() != 4)
+            return nullptr;
+        return WardrobeStorage.GetItemStackAtSlot(String::Conv_StringToInt(F[3]));
+    }
+
+    bool WardrobeHasStored(const FString& Key) const
+    {
+        const FString Prefix = f"{Key}|";
+        for (const FString& Line : WardrobeSlots)
+        {
+            if (Line.StartsWith(Prefix))
+                return true;
+        }
+        return false;
+    }
+
+    // Forgets listed set items whose vault slot is empty (returns how many). Only with a vault to compare against.
+    int WardrobePrune()
+    {
+        UInventoryComponent Vault = WardrobeInventory(false);
+        if (Vault == nullptr)
+            return 0;
+        int Pruned = 0;
+        for (int i = WardrobeSlots.Num() - 1; i >= 0; --i)
+        {
+            TArray<FString> F;
+            WardrobeSlots[i].ParseIntoArray(F, "|", false);
+            if (F.Num() == 4 && Vault.GetItemStackAtSlot(String::Conv_StringToInt(F[3])) != nullptr)
+                continue;
+            WardrobeSlots.RemoveAt(i);
+            Pruned++;
+        }
+        if (Pruned > 0)
+            MarkSaveGameDirty();
+        return Pruned;
+    }
+
+    int WardrobeStoredCount() const
+    {
+        return WardrobeSlots.Num();
+    }
+
+    void WardrobeForget(const FString& Key, int Set, int Gear)
+    {
+        const int i = WardrobeFind(Key, Set, Gear);
+        if (i >= 0)
+        {
+            WardrobeSlots.RemoveAt(i);
+            MarkSaveGameDirty();
+        }
+    }
+
+    private bool WardrobeSlotUsed(UInventoryComponent WardrobeStorage, int Slot) const
+    {
+        if (WardrobeStorage.GetItemStackAtSlot(Slot) != nullptr)
+            return true;
+        const FString Suffix = f"|{Slot}";
+        for (const FString& Line : WardrobeSlots)
+        {
+            if (Line.EndsWith(Suffix))
+                return true;
+        }
+        return false;
+    }
+
+    // Puts an unequipped item into storage for that set and slot (at Prefer when it is free). False: not stored.
+    bool WardrobeStore(const FString& Key, int Set, int Gear, UItemStack Stack, int Prefer)
+    {
+        UInventoryComponent WardrobeStorage = WardrobeInventory(true);
+        if (WardrobeStorage == nullptr || Stack == nullptr)
+            return false;
+        int At = -1;
+        if (Prefer >= 0 && !WardrobeSlotUsed(WardrobeStorage, Prefer))
+            At = Prefer;
+        const int Capacity = WardrobeStorage.GetCapacity();
+        for (int i = 0; i < Capacity && At < 0; i++)
+        {
+            if (!WardrobeSlotUsed(WardrobeStorage, i))
+                At = i;
+        }
+        if (At < 0)
+            return false;
+        WardrobeStorage.TransferItemStack(Stack, At);
+        if (WardrobeStorage.GetItemStackAtSlot(At) != Stack)
+        {
+            // Landed somewhere else in storage (map it there) or not at all (the caller keeps it out of storage).
+            At = -1;
+            for (int i = 0; i < Capacity && At < 0; i++)
+            {
+                if (WardrobeStorage.GetItemStackAtSlot(i) == Stack)
+                    At = i;
+            }
+            WSCoop::Info(f"Wardrobe: storing {Stack.GetItemTag().ToString()} landed at {At}");
+            if (At < 0)
+                return false;
+        }
+        WardrobeForget(Key, Set, Gear);
+        WardrobeSlots.Add(f"{Key}|{Set}|{Gear}|{At}");
+        WardrobeDirty();
+        return true;
+    }
+
     FWSWardrobeRecord GetWardrobeRecord(const FString& Key) const
     {
         const FString Prefix = f"{Key}	";

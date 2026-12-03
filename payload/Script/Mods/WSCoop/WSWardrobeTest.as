@@ -23,7 +23,7 @@ class UWSWardrobeTest : UScriptWorldSubsystem
         Waited += DeltaTime;
         if (Waited < 20)
             return;
-        if (Stage == 0 && !HasItem(Player, "Items.Hat_RareSpooky_Purple"))
+        if (Stage == 0 && !HasItem(Player, "Items.Hat_RareSpooky_Purple") && !HasItem(Player, "Items.Trinket_LuckyCharm") && !System::ParseParam(System::GetCommandLine(), "WSWardrobeRestartTest"))
             return; // waiting for the test items
         Clock += DeltaTime;
         if (!bShot && Clock >= 3.5 && !ShotName.IsEmpty())
@@ -110,8 +110,92 @@ class UWSWardrobeTest : UScriptWorldSubsystem
         WSCoop::Info(f"WTEST equipped {Tag}");
     }
 
+    // Item counts as this game sees them (bag + worn), by tag.
+    private void LogCounts(APlayerCharacter Player, const FString& When)
+    {
+        TMap<FString, int> Counts;
+        for (UItemStack S : Player.InventoryComp.GetAllItemStacks())
+        {
+            if (S == nullptr)
+                continue;
+            const FString T = S.GetItemTag().ToString();
+            if (!T.Contains("Ring") && !T.Contains("Hat") && !T.Contains("Outfit") && !T.Contains("Trinket"))
+                continue;
+            int N = 0;
+            Counts.Find(T, N);
+            Counts.Add(T, N + 1);
+        }
+        for (UHercEquipmentInstance Inst : Player.EquipmentComp.GetAllEquippedItems())
+        {
+            if (Inst == nullptr || Inst.ItemStack == nullptr)
+                continue;
+            const FString T = Inst.ItemStack.GetItemTag().ToString();
+            if (!T.Contains("Ring") && !T.Contains("Hat") && !T.Contains("Outfit") && !T.Contains("Trinket"))
+                continue;
+            int N = 0;
+            Counts.Find(T, N);
+            Counts.Add(T, N + 1);
+        }
+        FString Out;
+        for (auto Pair : Counts)
+            Out += f" {Pair.Key}={Pair.Value}";
+        WSCoop::Info(f"WTEST counts {When}:{Out}");
+    }
+
+    private void NextDupe(APlayerCharacter Player, AHercHUD HUD)
+    {
+        const int S = Stage++;
+        LogWorn(Player, f"before dupe stage {S}");
+        LogCounts(Player, f"before dupe stage {S}");
+        const bool bAfterRestart = System::ParseParam(System::GetCommandLine(), "WSWardrobeRestartTest");
+        if (bAfterRestart)
+        {
+            // Second run on the same character after a server restart: the stored sets must come back intact.
+            if (S == 0)
+                WSWardrobe::Send(WSWardrobe::OpSwitch, 1, "");
+            else if (S == 1)
+                WSWardrobe::Send(WSWardrobe::OpSwitch, 0, "");
+            else if (S == 2)
+                WSWardrobe::Send(WSWardrobe::OpSwitch, 1, "");
+            else
+            {
+                WSCoop::Info("WTEST done");
+                Stage = -1;
+            }
+            return;
+        }
+        if (S == 0)
+        {
+            EquipFromBag(Player, "Items.RingCommon1", GameplayTags::EquipmentSlot_Ring_1);
+            EquipFromBag(Player, "Items.Trinket_LuckyCharm", GameplayTags::EquipmentSlot_Trinket_1);
+        }
+        else if (S == 1)
+            WSWardrobe::Send(WSWardrobe::OpSwitch, 1, "");
+        else if (S == 2)
+        {
+            EquipFromBag(Player, "Items.RingCommon2", GameplayTags::EquipmentSlot_Ring_1);
+            EquipFromBag(Player, "Items.Hat_Common01_Blue", GameplayTags::EquipmentSlot_Hat);
+        }
+        else if (S == 3 || S == 5 || S == 7)
+            WSWardrobe::Send(WSWardrobe::OpSwitch, 0, "");
+        else if (S == 4 || S == 8)
+            WSWardrobe::Send(WSWardrobe::OpSwitch, 1, "");
+        else if (S == 6)
+            WSWardrobe::Send(WSWardrobe::OpSwitch, 2, "");
+        else
+        {
+            WSCoop::Info("WTEST done");
+            Stage = -1;
+        }
+    }
+
     private void Next(APlayerCharacter Player, AHercHUD HUD)
     {
+        if (System::ParseParam(System::GetCommandLine(), "WSWardrobeDupeTest"))
+        {
+            NextDupe(Player, HUD);
+            return;
+        }
         UPlayerInventoryWidget Inventory = HUD.Widget_PlayerInventory;
         UCommonActivatableWidget CharPanel = Cast<UCommonActivatableWidget>(Inventory.GetWidgetFromName(n"Widget_CharacterPanel"));
         UWSWardrobeView View = UWSWardrobeView::Get();
