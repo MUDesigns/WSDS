@@ -232,7 +232,14 @@ class UWSWardrobeTest : UScriptWorldSubsystem
         {
             View.CloseRename();
             View.SetLooksView(true);
-            WSWardrobe::Send(WSWardrobe::OpSetLook, 0, "Items.Hat_RareSpooky_Purple");
+            // The real path: pick the hat up in the bag (as a click does), then click the cosmetic hat slot.
+            UItemStack Hat = FindItem(Player, "Items.Hat_RareSpooky_Purple");
+            if (Hat != nullptr)
+            {
+                Player.InventoryComp.GrabItemStack(Hat);
+                HUD.SetGrabbedItem(Hat);
+            }
+            View.LookSlotClicked(0, "");
             WSWardrobe::Send(WSWardrobe::OpSetLook, 1, "Items.Outfit_RareSpooky_Purple");
             ShotName = "looks";
         }

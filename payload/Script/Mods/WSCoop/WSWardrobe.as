@@ -692,7 +692,7 @@ class UWSWardrobeServer : UScriptWorldSubsystem
                     WSCoop::Notify(Player, f"That item has no {WSWardrobe::LookSlotName(Index).ToLower()} look.", "Cosmetics");
                     return;
                 }
-                if (!Owns(Player, Tag))
+                if (!Owns(Manager, Player, Key, Tag))
                 {
                     WSCoop::Notify(Player, "Only items you carry or wear can be used as a look.", "Cosmetics");
                     return;
@@ -715,10 +715,24 @@ class UWSWardrobeServer : UScriptWorldSubsystem
         SyncStates();
     }
 
-    private bool Owns(APlayerCharacter Player, const FGameplayTag& Tag)
+    // In the bag, in the hand (an item picked up in the inventory screen is out of the bag until it is put down),
+    // worn, or stored with one of the player's other sets.
+    private bool Owns(AWSCoopManager Manager, APlayerCharacter Player, const FString& Key, const FGameplayTag& Tag)
     {
         if (Player.InventoryComp != nullptr && Player.InventoryComp.GetTotalItemCountByTag(Tag) > 0)
             return true;
+        UItemStack Grabbed = Player.InventoryComp != nullptr ? Player.InventoryComp.GetGrabbedItemStack() : nullptr;
+        if (Grabbed != nullptr && Grabbed.GetItemTag() == Tag)
+            return true;
+        for (int Set = 0; Set < WSWardrobe::NumSets; Set++)
+        {
+            for (int g = 0; g < WSWardrobe::NumGear; g++)
+            {
+                UItemStack Stored = Manager.WardrobeStoredStack(Key, Set, g);
+                if (Stored != nullptr && Stored.GetItemTag() == Tag)
+                    return true;
+            }
+        }
         if (Player.EquipmentComp != nullptr)
         {
             for (UHercEquipmentInstance Inst : Player.EquipmentComp.GetAllEquippedItems())
@@ -832,16 +846,9 @@ class UWSWardrobeServer : UScriptWorldSubsystem
             }
         }
         R.Active = To;
-        FString Message;
-        if (Equipped == 0)
-            Message = f"{R.Names[To]} is empty: equip gear from your bag for it.";
-        else
-            Message = f"Now wearing {R.Names[To]}.";
-        if (Stored > 0)
-            Message += f" Your {R.Names[From]} gear is kept with that set.";
+        // No notice for a normal switch (the set buttons show which set is worn); only when something went wrong.
         if (Failed > 0)
-            Message += f" {Failed} item(s) could not be stored and went to your bag.";
-        WSCoop::Notify(Player, Message, "Gear sets");
+            WSCoop::Notify(Player, f"{Failed} item(s) could not be put away with {R.Names[From]} and went to your bag.", "Gear sets");
         WSCoop::Info(f"Wardrobe: '{WSCoop::PlayerName(Player)}' switched set {From + 1} -> {To + 1} ({Stored} stored, {Equipped} equipped, {Failed} failed)");
         DumpItems(Manager, Player, Key, f"after switch {From + 1} -> {To + 1}");
     }
