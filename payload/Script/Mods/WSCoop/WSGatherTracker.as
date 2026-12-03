@@ -821,6 +821,31 @@ class UWSGatherTracker : UScriptWorldSubsystem
             Toggle(Key);
     }
 
+    // Kinds whose main item is this one (wiki "Track in game" for an item).
+    TArray<FString> KindsGiving(const FGameplayTag& Item)
+    {
+        AddAllKinds();
+        TArray<FString> Out;
+        for (auto Pair : Kinds)
+        {
+            if (Pair.Value.ItemTag == Item)
+                Out.Add(Pair.Key);
+        }
+        return Out;
+    }
+
+    bool HasKind(const FString& Key)
+    {
+        AddAllKinds();
+        return Kinds.Contains(Key);
+    }
+
+    FString KindName(const FString& Key) const
+    {
+        FWSGatherKind Kind;
+        return Kinds.Find(Key, Kind) ? Kind.Name : Key;
+    }
+
     private void Load()
     {
         bLoaded = true;

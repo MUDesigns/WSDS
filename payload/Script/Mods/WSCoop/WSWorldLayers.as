@@ -621,6 +621,12 @@ class UWSWorldLayers : UScriptWorldSubsystem
             if (RequestClock > 10.0)
                 Request(PendingLines.Num());
         }
+        if (!PendingTrackKind.IsEmpty() && bComplete)
+        {
+            const FString K = PendingTrackKind;
+            PendingTrackKind = "";
+            DoTrack(K, PendingTrackValue);
+        }
         SyncClock += DeltaTime;
         if (SyncClock < 0.5 && !bDirty)
             return;
@@ -776,6 +782,191 @@ class UWSWorldLayers : UScriptWorldSubsystem
         if (P.Cooldown > 0)
             return f"Comes back {int(P.Cooldown / 60.0 + 0.5)} min after being cleared.";
         return "";
+    }
+
+    // ---------------------------------------------------------------- wiki "Track in game"
+
+    private FString PendingTrackKind;
+    private FString PendingTrackValue;
+
+    // From UWSWikiTrack: pins the nearest places for an item, creature, chest/satchel or dungeon, or tracks a
+    // gatherable kind. Waits for the server's map data first.
+    void TrackRequest(const FString& Kind, const FString& Value)
+    {
+        if (Kind == "gather")
+        {
+            TrackGather(Value);
+            return;
+        }
+        if (!bLoaded)
+            Load();
+        if (!bPortalsBuilt)
+            BuildPortals();
+        if (!bComplete && Kind != "dungeon")
+        {
+            PendingTrackKind = Kind;
+            PendingTrackValue = Value;
+            if (!bRequested)
+                Request(0);
+            WSCoop::Info(f"Wiki track: waiting for the map data ({Kind} {Value})");
+            return;
+        }
+        DoTrack(Kind, Value);
+    }
+
+    private void TrackGather(const FString& Key)
+    {
+        UWSGatherTracker Tracker = UWSGatherTracker::Get();
+        if (Tracker == nullptr || !Tracker.HasKind(Key))
+        {
+            WSCoop::ShowLocalNotice("Tracking", "That gatherable is not known to this game version.");
+            return;
+        }
+        Tracker.SetTracked(Key, true);
+        WSCoop::ShowLocalNotice("Tracking", f"{Tracker.KindName(Key)}: the nearest ones show on your compass.");
+    }
+
+    private bool PointGives(const FWSWorldPoint& P, const FString& ItemTag)
+    {
+        if (P.Kind == "chest" || P.Kind == "satchel")
+        {
+            if (IsTaken(P) || P.Loot.IsEmpty())
+                return false;
+            for (const FWSDrop& D : WSWorldLoot::Drops(P.Loot, 1.0, 1, 1))
+            {
+                if (D.ItemTag.ToString() == ItemTag)
+                    return true;
+            }
+            return false;
+        }
+        if (P.Kind == "enemy" || P.Kind == "creature")
+        {
+            for (const FWSSpawnEntry& E : SpawnEntries(P.Spawns))
+            {
+                for (const FWSDrop& D : WSWorldLoot::Drops(Creature(E.ClassPath).Loot, 1.0, E.LvMin, E.LvMax))
+                {
+                    if (D.ItemTag.ToString() == ItemTag)
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private bool PointSpawns(const FWSWorldPoint& P, const FString& ClassPath)
+    {
+        if (P.Kind != "enemy" && P.Kind != "creature")
+            return false;
+        for (const FWSSpawnEntry& E : SpawnEntries(P.Spawns))
+        {
+            if (E.ClassPath == ClassPath)
+                return true;
+        }
+        return false;
+    }
+
+    // A point inside a dungeon is reached through its portal: pin the portal instead.
+    private int Reachable(int Index)
+    {
+        if (Points[Index].Dungeon.IsEmpty() || Points[Index].Kind == "portal")
+            return Index;
+        for (int i = 0; i < Points.Num(); i++)
+        {
+            if (Points[i].Kind == "portal" && Points[i].Dungeon == Points[Index].Dungeon)
+                return i;
+        }
+        return Index;
+    }
+
+    private void PinPoint(int Index)
+    {
+        for (const FWSWorldPin& Existing : Pins)
+        {
+            if (Existing.Id == Points[Index].Id)
+                return;
+        }
+        FWSWorldPin Pin;
+        Pin.Id = Points[Index].Id;
+        Pin.Kind = Points[Index].Kind;
+        Pin.Label = Pin.Kind == "enemy" || Pin.Kind == "creature" ? FirstCreatureName(Points[Index]) : Points[Index].Title;
+        Pin.Location = Points[Index].Location;
+        if (Pins.Num() >= WSWorldLayers::MaxPins)
+            Unpin(0);
+        Pins.Add(Pin);
+    }
+
+    private void DoTrack(const FString& Kind, const FString& Value)
+    {
+        APawn Pawn = Gameplay::GetPlayerPawn(0);
+        const FVector From = Pawn != nullptr ? Pawn.GetActorLocation() : FVector::ZeroVector;
+        TArray<int> Found;
+        FString Name = Value;
+        if (Kind == "item")
+        {
+            const FGameplayTag Tag = FGameplayTag::RequestGameplayTag(FName(Value), false);
+            const UItemDefinition Def = Tag.IsValid() ? UItemSubsystem::GetItemDefinition(Tag) : nullptr;
+            if (Def != nullptr)
+                Name = Def.DisplayName.ToString();
+            for (int i = 0; i < Points.Num(); i++)
+            {
+                if (PointGives(Points[i], Value))
+                    Found.AddUnique(Reachable(i));
+            }
+            UWSGatherTracker Tracker = UWSGatherTracker::Get();
+            if (Tracker != nullptr && Tag.IsValid())
+            {
+                for (const FString& Key : Tracker.KindsGiving(Tag))
+                    Tracker.SetTracked(Key, true);
+            }
+        }
+        else if (Kind == "creature")
+        {
+            Name = Creature(Value).Name;
+            for (int i = 0; i < Points.Num(); i++)
+            {
+                if (PointSpawns(Points[i], Value))
+                    Found.AddUnique(Reachable(i));
+            }
+        }
+        else if (Kind == "point" || Kind == "dungeon")
+        {
+            for (int i = 0; i < Points.Num(); i++)
+            {
+                const bool bMatch = (Kind == "point" && Points[i].Id == Value) || (Kind == "dungeon" && Points[i].Kind == "portal" && Points[i].Dungeon == Value);
+                if (bMatch)
+                {
+                    Name = Points[i].Title;
+                    Found.AddUnique(Reachable(i));
+                }
+            }
+        }
+        // The nearest few (pins are limited).
+        TArray<int> Order;
+        for (int i : Found)
+        {
+            int At = 0;
+            const float D = Points[i].Location.Distance(From);
+            while (At < Order.Num() && Points[Order[At]].Location.Distance(From) <= D)
+                At++;
+            Order.Insert(i, At);
+        }
+        const int Take = Math::Min(Order.Num(), 5);
+        for (int k = Take - 1; k >= 0; k--)
+            PinPoint(Order[k]);
+        Save();
+        bDirty = true;
+        if (Take == 0 && Kind != "item")
+            WSCoop::ShowLocalNotice("Tracking", f"{Name}: not found on this server's map.");
+        else if (Take == 0)
+            WSCoop::ShowLocalNotice("Tracking", f"{Name}: no chest, satchel or enemy on this server's map gives it (gatherables that give it are tracked).");
+        else
+        {
+            FString More = "";
+            if (Order.Num() > Take)
+                More = f" (nearest {Take} of {Order.Num()})";
+            WSCoop::ShowLocalNotice("Tracking", f"{Name}: {Take} place(s) pinned on your compass{More}.");
+        }
+        WSCoop::Info(f"Wiki track: {Kind} {Value} -> {Order.Num()} places, pinned {Take}");
     }
 
     // ---------------------------------------------------------------- pins

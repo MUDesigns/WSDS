@@ -4,6 +4,9 @@
 // wscoop-update:// URL protocol by the player setup. The game's main menu opens:
 //   wscoop-update://check   once per session: no window unless an update is available (and not put off)
 //   wscoop-update://update  "Update now" after a server rejected the player for a version mismatch
+// The wsdsmaps.com wiki's "Track in game" links open wscoop-update://track/<kind>/<id>: that writes
+// "<unix seconds>|<kind>|<id>" to %LOCALAPPDATA%\Hercules\Saved\WSCoop\track.txt for the running game
+// (WSWikiTrack.as) and exits at once, without a window.
 // Started without arguments it shows its window, checks and offers the update.
 //
 // The release carries WSCoop-Client-Update-<version>.zip (entries under WitchspireCoopMod/) and
@@ -605,7 +608,60 @@ fn upd_exit(app: AppHandle, code: i32) {
 
 // ------------------------------------------------------------------ entry
 
+/// %XX decoding of a URL path part (ids come encoded from the wiki).
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(if b[i] == b'+' { b' ' } else { b[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// wscoop-update://track/<kind>/<id> -> (kind, id); None for every other link.
+fn track_request(arg: &str) -> Option<(String, String)> {
+    let a = arg.trim();
+    if !a.to_lowercase().starts_with("wscoop-update:") {
+        return None;
+    }
+    let rest = a["wscoop-update:".len()..].trim_start_matches('/');
+    let rest = rest.split(['?', '#']).next().unwrap_or("");
+    if !rest.to_lowercase().starts_with("track/") {
+        return None;
+    }
+    let rest = rest["track/".len()..].trim_end_matches('/');
+    let (kind, id) = rest.split_once('/')?;
+    let kind = kind.to_lowercase();
+    let id = percent_decode(id);
+    if !["item", "creature", "point", "dungeon", "gather"].contains(&kind.as_str()) || id.is_empty() || id.len() > 400 || id.contains(['\n', '\r']) {
+        return None;
+    }
+    Some((kind, id))
+}
+
+fn write_track(kind: &str, id: &str) -> std::io::Result<()> {
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).ok_or_else(|| std::io::Error::new(ErrorKind::NotFound, "LOCALAPPDATA"))?;
+    let dir = base.join("Hercules").join("Saved").join("WSCoop");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("track.txt"), format!("{}|{}|{}", now_secs(), kind, id))
+}
+
 pub fn main(mut context: tauri::Context<tauri::Wry>) {
+    for a in std::env::args().skip(1) {
+        if let Some((kind, id)) = track_request(&a) {
+            let _ = write_track(&kind, &id);
+            return;
+        }
+    }
     let mut mode = Mode::Window;
     let mut elevated_restart = false;
     for a in std::env::args().skip(1) {

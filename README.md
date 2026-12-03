@@ -216,6 +216,11 @@ world, not once per player.
   (`AWSCoopManager.WardrobeRecords`); every game swaps the hat / outfit character part itself, the way the game shows
   equipment. With `Wardrobe` turned off, stored set items go back to their owner's bag. The eye icons are PNGs next to
   the script.
+* Wiki tracking (`WSWikiTrack.as`): the wsdsmaps.com wiki's "Track in game" links open
+  `wscoop-update://track/<kind>/<id>`; WSCoopUpdater.exe writes the request to
+  `%LOCALAPPDATA%/Hercules/Saved/WSCoop/track.txt` and exits, the running game pins the nearest places with the map
+  layers' compass pins (or tracks gatherable kinds). `WSWikiExport.as` (`-WSExportWiki` on a server) dumps the game
+  data the wiki is built from.
 * Sleep through the night (`WSSleep.as`), quick stack (`WSQuickStack.as`), and the player list: hold **P** to see
   everyone online with level, health, ping, distance and direction, and who is down or asleep (`WSPlayerList.as`).
 * Joining with a big character: the game re-sends all six action-slot input bindings as separate reliable
