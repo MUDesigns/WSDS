@@ -814,13 +814,21 @@ class UWSItemIconExport : UScriptWorldSubsystem
             bStarted = true;
             for (auto Pair : Items.Items)
             {
-                if (Pair.Value == nullptr || Pair.Value.Icon.Image.IsNull())
+                if (Pair.Value == nullptr)
+                    continue;
+                // Familiars show their portrait (the "Normal" icon override), as in the game's familiar UI.
+                FHercImage Icon = Pair.Value.Icon;
+                const UItemFragment_Familiar Fam = Pair.Value.GetFragment(UItemFragment_Familiar);
+                FHercImage Portrait;
+                if (Fam != nullptr && Fam.DefaultIconOverrides.Find(EFamiliarVisualVariant::Normal, Portrait) && !Portrait.Image.IsNull())
+                    Icon = Portrait;
+                if (Icon.Image.IsNull())
                     continue;
                 Tags.Add(Pair.Key);
-                Paths.Add(Pair.Value.Icon.Image.ToString());
-                Tints.Add(Pair.Value.Icon.TintColor);
+                Paths.Add(Icon.Image.ToString());
+                Tints.Add(Icon.TintColor);
                 Pending++;
-                Pair.Value.Icon.Image.LoadAsync(FOnSoftObjectLoaded(this, n"OnIconLoaded"));
+                Icon.Image.LoadAsync(FOnSoftObjectLoaded(this, n"OnIconLoaded"));
             }
             Log(n"WSDS", f"[WSDS-ICONS] loading {Pending} item icons");
             return;
@@ -849,16 +857,26 @@ class UWSItemIconExport : UScriptWorldSubsystem
         for (int i = 0; i < Tags.Num(); i++)
         {
             UTexture2D Texture = nullptr;
+            UMaterialInterface Material = nullptr;
+            UObject Asset = nullptr;
             for (UObject O : Loaded)
             {
                 if (O != nullptr && O.GetPathName() == Paths[i])
                 {
+                    Asset = O;
                     Texture = Cast<UTexture2D>(O);
+                    Material = Cast<UMaterialInterface>(O);
                     break;
                 }
             }
-            if (Texture == nullptr)
+            if (Texture == nullptr && Material == nullptr)
+            {
+                FString What = "not loaded";
+                if (Asset != nullptr)
+                    What = Asset.Class.GetName().ToString();
+                Log(n"WSDS", f"[WSDS-ICONS] skipped {Tags[i].ToString()}: {Paths[i]} ({What})");
                 continue;
+            }
             UTextureRenderTarget2D Target = Rendering::CreateRenderTarget2D(128, 128, ETextureRenderTargetFormat::RTF_RGBA8_SRGB, FLinearColor(0, 0, 0, 0));
             Rendering::ClearRenderTarget2D(Target, FLinearColor(0, 0, 0, 0));
             UCanvas Canvas;
@@ -866,7 +884,10 @@ class UWSItemIconExport : UScriptWorldSubsystem
             FDrawToRenderTargetContext Context;
             Rendering::BeginDrawCanvasToRenderTarget(Target, Canvas, Size, Context);
             const FLinearColor Tint = FLinearColor(Tints[i].R / 255.0, Tints[i].G / 255.0, Tints[i].B / 255.0, Tints[i].A / 255.0);
-            Canvas.DrawTexture(Texture, FVector2D(0, 0), Size, FVector2D(0, 0), FVector2D(1, 1), Tint, EBlendMode::BLEND_Translucent);
+            if (Texture != nullptr)
+                Canvas.DrawTexture(Texture, FVector2D(0, 0), Size, FVector2D(0, 0), FVector2D(1, 1), Tint, EBlendMode::BLEND_Translucent);
+            else
+                Canvas.DrawMaterial(Material, FVector2D(0, 0), Size, FVector2D(0, 0), FVector2D(1, 1), 0, FVector2D(0.5, 0.5));
             Rendering::EndDrawCanvasToRenderTarget(Context);
             Rendering::ExportRenderTarget(Target, Dir, f"{Tags[i].ToString()}.png");
             Done++;

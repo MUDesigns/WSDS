@@ -440,16 +440,21 @@ class UWSWikiExport : UScriptWorldSubsystem
         FString J = "{";
         UClass ActorClass = Fam.FamiliarParams.ActorClass.IsValid() ? Fam.FamiliarParams.ActorClass.Get() : nullptr;
         FString CreatureName = "";
+        FString Descriptors = "[]";
         if (ActorClass != nullptr)
         {
             if (!CreatureClasses.Contains(ActorClass))
                 CreatureClasses.Add(ActorClass);
             const ANPCBase Npc = Cast<ANPCBase>(ActorClass.DefaultObject);
             if (Npc != nullptr)
+            {
                 CreatureName = Npc.CharacterDisplayName.ToString();
+                if (Npc.FamiliarComp != nullptr)
+                    Descriptors = WSJson::Tags(Npc.FamiliarComp.DescriptorTags);
+            }
         }
         FString ClassPath = ActorClass != nullptr ? ActorClass.GetPathName() : "";
-        J += f"\"actor\":{WSJson::S(ClassPath)},\"creature\":{WSJson::S(CreatureName)}";
+        J += f"\"actor\":{WSJson::S(ClassPath)},\"creature\":{WSJson::S(CreatureName)},\"descriptors\":{Descriptors}";
         const UItemRuntimeFragment_FamiliarActions Acts = Def.GetRuntimeFragment(UItemRuntimeFragment_FamiliarActions);
         if (Acts != nullptr)
         {
@@ -626,10 +631,16 @@ class UWSWikiExport : UScriptWorldSubsystem
             if (Cdo == nullptr)
                 continue;
             FString Station = "";
+            TArray<FString> Workers;
             const AWorkstation W = Cast<AWorkstation>(Cdo);
             if (W != nullptr && W.CraftingComp != nullptr)
                 Station = W.CraftingComp.DisplayName.ToString();
-            WSWiki::Emit("building", f"{{\"class\":{WSJson::S(B.GetPathName())},\"name\":{WSJson::T(Cdo.DisplayName)},\"desc\":{WSJson::T(Cdo.Description)},\"station\":{WSJson::S(Station)}}}");
+            if (W != nullptr && W.FamiliarStationComp != nullptr)
+            {
+                for (auto Pair : W.FamiliarStationComp.AllowedFamiliarsTags)
+                    Workers.Add(WSJson::S(Pair.Key.ToString()));
+            }
+            WSWiki::Emit("building", f"{{\"class\":{WSJson::S(B.GetPathName())},\"name\":{WSJson::T(Cdo.DisplayName)},\"desc\":{WSJson::T(Cdo.Description)},\"station\":{WSJson::S(Station)},\"workers\":{WSJson::List(Workers)}}}");
         }
     }
 

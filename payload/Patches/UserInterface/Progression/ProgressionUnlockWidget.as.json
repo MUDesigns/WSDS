@@ -1,7 +1,7 @@
 {
  "path": "UserInterface/Progression/ProgressionUnlockWidget.as",
  "vanilla": "39461BDFDB38F33A7A07C2DE0397F4E5A44672A2B0D09D433BDF485988FB91C7",
- "patched": "0CA07F87F4DBE766C599EDAFCDA6A9830A74C391D7C07D63E8F74AB3C4C74F7C",
+ "patched": "E743C8CC772D4C8721A65A18962CC36055EB991F343EFC6DAEE0DBBE6DBFC808",
  "hunks": [
   {
    "at": 707,
@@ -19,6 +19,22 @@
    "at": 880,
    "remove": [],
    "add": [
+    "    // ---- [WSCoop] wiki export (WSWikiTreeExport): the tree as the game lays it out ----\r\n",
+    "    const UProgressionUnlockDefinition WSGetUnlock() const\r\n",
+    "    {\r\n",
+    "        return Unlock;\r\n",
+    "    }\r\n",
+    "\r\n",
+    "    TArray<FName> WSGetConnections() const\r\n",
+    "    {\r\n",
+    "        return Connections;\r\n",
+    "    }\r\n",
+    "\r\n",
+    "    bool WSRequiresSingleConnection() const\r\n",
+    "    {\r\n",
+    "        return bRequiresSingleConnection;\r\n",
+    "    }\r\n",
+    "\r\n",
     "    // ---- [WSCoop] Luminary respec: right-click an allocated luminary to take it back (see WSLuminaryRespec) ----\r\n",
     "\r\n",
     "    UFUNCTION(BlueprintOverride)\r\n",

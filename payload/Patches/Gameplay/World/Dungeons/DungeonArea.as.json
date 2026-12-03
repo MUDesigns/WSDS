@@ -1,0 +1,25 @@
+{
+ "path": "Gameplay/World/Dungeons/DungeonArea.as",
+ "vanilla": "260ECD09867C3D0BBA27830E55A2F8F66961CFC115EC281E27CDF77582AF9E97",
+ "patched": "E498939AB14E232CE7ACAA41A580B8B14682576028CFA8EF59B875BD63A0F70C",
+ "hunks": [
+  {
+   "at": 102,
+   "remove": [],
+   "add": [
+    "            // [WSCoop] a fresh run: reward chests, exit portal and this area back off (see WSDungeonFix)\r\n",
+    "            if (!(bIsOneOff && DungeonManager.IsCompleted(DungeonTag)))\r\n",
+    "                WSDungeonFix::ResetCompletionTargets(this, \"first player entered\");\r\n"
+   ]
+  },
+  {
+   "at": 175,
+   "remove": [],
+   "add": [
+    "\r\n",
+    "        // [WSCoop] also what the wave spawners switch on when cleared, when the list above leaves it out (see WSDungeonFix)\r\n",
+    "        WSDungeonFix::ResetCompletionTargets(this, \"dungeon reset\");\r\n"
+   ]
+  }
+ ]
+}
