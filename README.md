@@ -24,6 +24,9 @@ A small Windows app (Tauri + WebView2, about 6 MB) styled after the game's own U
 * First-time setup wizard and a settings page for world, network, gameplay rates and co-op options.
 * Dashboard: start / stop / restart / save, announcements, time of day, game updates through SteamCMD.
 * Players: kick, ban, give any item in any amount, XP, heal, teleport a player to another player, private messages.
+  Give items lists only items the released game gives; items that are only in the game files (cut familiars,
+  unfinished weapons, test items) show with **Settings > Advanced > Show unreleased content** on. The list comes from
+  wsdsmaps.com (`/data/unreleased.txt`, downloaded every 12 hours; WSDS has a built-in copy until then).
 * Console tab with the live server log and an admin command line (`help` lists the commands).
 * Backups tab: the world backups the server makes (every `Backups.IntervalMinutes`, the newest `Backups.Keep`
   kept), **Back Up Now**, and one-click **Restore**: the server saves and stops, the current world is kept as a

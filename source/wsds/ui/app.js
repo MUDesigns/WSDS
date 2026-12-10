@@ -117,6 +117,7 @@ const SCHEMA = [
     { k: "PublicListing.Description", label: "Description", type: "text", maxlength: 200, help: "Up to 200 characters, e.g. what kind of server it is, rules, when you usually play." },
   ], extra: () => `<div class="field rsblock"><span class="lbl">Status</span><span id="listState" class="muted small">-</span></div>` },
   { section: "Advanced", step: null, fields: [
+    { k: "ShowUnreleased", label: "Show unreleased content", type: "toggle", help: "Lists items that are in the game files but that nothing in the game gives yet (cut familiars, unfinished weapons, test items) in Give items. Which items those are comes from wsdsmaps.com." },
     { k: "ConsoleVerbosity", label: "Console default view", type: "select", options: [["important", "Important lines"], ["all", "Everything"]] },
     { k: "ServerDataDir", label: "Server data folder", type: "text", help: "Saves, logs and server config. Relative to the mod folder. Keep it on the game's drive." },
     { k: "GameRoot", label: "Witchspire folder", type: "text", help: "Leave empty to use the folder WSDS is installed in." },
@@ -331,8 +332,10 @@ function playerAction(act, p) {
   });
   if (act === "give") {
     let selected = null;
+    // Unreleased items (nothing in the game gives them) only with Settings > Advanced > Show unreleased content.
+    const giveable = config.ShowUnreleased ? items : items.filter((it) => !it.unreleased);
     modal(`Give items to ${p.name}`, `
-      <label class="field"><span class="lbl">Item</span><input type="text" id="mSearch" placeholder="Search ${items.length} items..."></label>
+      <label class="field"><span class="lbl">Item</span><input type="text" id="mSearch" placeholder="Search ${giveable.length} items..."></label>
       <div class="itemlist" id="mItems"></div>
       <label class="field" style="margin-top:12px"><span class="lbl">Quantity</span><input type="number" id="mQty" value="1" min="1" max="100000"></label>`,
       [["Give", "", async () => {
@@ -343,10 +346,10 @@ function playerAction(act, p) {
       }], ["Cancel", "dark"]]);
     const draw = () => {
       const f = $("#mSearch").value.toLowerCase();
-      const list = items.filter((it) => !f || it.name.toLowerCase().includes(f) || it.tag.toLowerCase().includes(f)).slice(0, 200);
-      $("#mItems").innerHTML = list.length ? list.map((it) => `<div data-tag="${esc(it.tag)}" class="${selected?.tag === it.tag ? "sel" : ""}"><span>${esc(it.name)}</span><span class="tag">${esc(it.tag)}</span></div>`).join("")
+      const list = giveable.filter((it) => !f || it.name.toLowerCase().includes(f) || it.tag.toLowerCase().includes(f)).slice(0, 200);
+      $("#mItems").innerHTML = list.length ? list.map((it) => `<div data-tag="${esc(it.tag)}" class="${selected?.tag === it.tag ? "sel" : ""}"><span>${esc(it.name)}${it.unreleased ? ' <span class="muted">(unreleased)</span>' : ""}</span><span class="tag">${esc(it.tag)}</span></div>`).join("")
         : `<div class="muted">${items.length ? "No match" : "Item list loads once the server is online."}</div>`;
-      $$("#mItems [data-tag]").forEach((d) => (d.onclick = () => { selected = items.find((x) => x.tag === d.dataset.tag); draw(); }));
+      $$("#mItems [data-tag]").forEach((d) => (d.onclick = () => { selected = giveable.find((x) => x.tag === d.dataset.tag); draw(); }));
     };
     $("#mSearch").oninput = draw; draw();
     return;

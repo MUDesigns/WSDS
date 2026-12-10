@@ -681,6 +681,22 @@ class UWSWikiExport : UScriptWorldSubsystem
             for (auto Pair : Lore.LoreEntries)
                 WSWiki::Emit("lore", f"{{\"tag\":{WSJson::S(Pair.Key.ToString())},\"text\":{WSJson::T(Pair.Value.ReadableDescription)}}}");
         }
+        // What a new character starts with: the chosen coven's items and the chosen starter familiar.
+        const UCharacterCreationData Creation = Cast<UCharacterCreationData>(LoadObject(UCharacterCreationData, "/Game/UserInterface/CharacterCreation/DA_CharacterCreation.DA_CharacterCreation"));
+        if (Creation != nullptr)
+        {
+            for (const FCharacterCreationCoven& C : Creation.Covens)
+            {
+                TArray<FString> Items;
+                for (auto Pair : C.Items)
+                    Items.Add(f"[{WSJson::S(Pair.Key.ToString())},{Pair.Value}]");
+                WSWiki::Emit("coven", f"{{\"name\":{WSJson::T(C.Name)},\"items\":{WSJson::List(Items)},\"weapon\":{WSJson::S(C.DisplayStarterWeapon.ToString())}}}");
+            }
+            for (const FCharacterCreationFamiliar& F : Creation.Familiars)
+                WSWiki::Emit("starterfamiliar", f"{{\"name\":{WSJson::T(F.Name)},\"item\":{WSJson::S(F.Item.ToString())}}}");
+        }
+        else
+            WSDS::Info("Wiki export: character creation data not found");
     }
 
     void ExportGather()

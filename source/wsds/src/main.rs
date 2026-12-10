@@ -40,7 +40,7 @@ const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
 // The game server runs above normal priority: started by the background service (Task Scheduler's
 // default is below normal) or next to a game on the same PC, it otherwise gets only leftover CPU and hitches.
 const SERVER_CREATION_FLAGS: u32 = CREATE_NO_WINDOW | ABOVE_NORMAL_PRIORITY_CLASS;
-const VERSION: &str = "0.0.67";
+const VERSION: &str = "0.0.68";
 const WITCHSPIRE_APP_ID: &str = "2679100";
 
 // ================================================================ paths & config
@@ -79,6 +79,7 @@ fn default_config() -> Value {
         "AutoRestartOnCrash": true,
         "StartServerOnLaunch": false,
         "ConsoleVerbosity": "important",
+        "ShowUnreleased": false,
         "ServerDataDir": "ServerData",
         "ExtraArgs": "",
         "RemoteControl": { "Enabled": false, "Port": 7780, "Salt": "", "Key": "" },
@@ -174,6 +175,14 @@ impl Paths {
     fn bans_file(&self, cfg: &Value) -> PathBuf {
         self.data_dir(cfg).join("bans.json")
     }
+}
+
+/// The server's item catalogue for the UI; "unreleased" marks items nothing in the released game gives (Give items
+/// hides those unless the ShowUnreleased setting is on).
+fn items_json(s: &Shared, items: &[(String, String)]) -> Value {
+    let cfg = load_config(&s.paths);
+    let hidden = gatherdata::unreleased(&s.paths.control_dir(&cfg));
+    json!(items.iter().map(|(t, n)| json!({ "tag": t, "name": n, "unreleased": hidden.contains(t) })).collect::<Vec<_>>())
 }
 
 fn load_config(paths: &Paths) -> Value {
@@ -1119,7 +1128,7 @@ fn handle_line(sink: &Sink, s: &Shared, line: &str, ready_sent: &mut bool) -> bo
                     inner.items_ver += 1;
                     items
                 };
-                sink.emit("items", json!(items.iter().map(|(t, n)| json!({ "tag": t, "name": n })).collect::<Vec<_>>()));
+                sink.emit("items", items_json(s, &items));
                 return false;
             }
             {
@@ -1370,6 +1379,7 @@ fn op(sink: &Sink, s: &Shared, name: &str, args: &Value) -> Result<Value, String
         }
         "snapshot" => {
             let cfg = load_config(&s.paths);
+            let items = items_json(s, &s.inner.lock().unwrap().items.clone());
             let inner = s.inner.lock().unwrap();
             Ok(json!({
                 "status": inner.status,
@@ -1378,7 +1388,7 @@ fn op(sink: &Sink, s: &Shared, name: &str, args: &Value) -> Result<Value, String
                 "consoleNext": inner.console_total,
                 "resultsNext": inner.results_total,
                 "state": inner.last_state.clone().unwrap_or(json!({ "players": [] })),
-                "items": inner.items.iter().map(|(t, n)| json!({ "tag": t, "name": n })).collect::<Vec<_>>(),
+                "items": items,
                 "itemsVer": inner.items_ver,
                 "bans": load_bans(&s.paths, &cfg),
                 "bansVer": inner.bans_ver,
@@ -1407,8 +1417,8 @@ fn op(sink: &Sink, s: &Shared, name: &str, args: &Value) -> Result<Value, String
             }))
         }
         "items" => {
-            let inner = s.inner.lock().unwrap();
-            Ok(json!(inner.items.iter().map(|(t, n)| json!({ "tag": t, "name": n })).collect::<Vec<_>>()))
+            let items = s.inner.lock().unwrap().items.clone();
+            Ok(items_json(s, &items))
         }
         "bans" => {
             let cfg = load_config(&s.paths);

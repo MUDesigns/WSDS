@@ -5,8 +5,12 @@
 // it at start and then every 12 hours into <ServerData>/Saved/WSDS/gatherables.txt; when it changed, the
 // `gatherreload` admin command makes the running game read it again. Players' trackers then show the nearest
 // gatherables of the tracked kinds anywhere on the map instead of only the ones loaded near them.
+//
+// It also keeps unreleased.txt: the items that are in the game files but that nothing in the released game gives
+// (wsdsmaps.com works this out for its wiki). The Give items list hides them unless "Show unreleased content" is on.
 
 use crate::{info, load_config, now_secs, powershell, ps_quote, Shared, Sink, VERSION};
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::thread;
@@ -73,6 +77,43 @@ pub fn count_world(text: &str) -> usize {
     }
 }
 
+/// The item tags in an unreleased.txt ("U|<date>|<count>", then one tag per line); None when it is not one.
+pub fn parse_unreleased(text: &str) -> Option<HashSet<String>> {
+    let mut lines = text.lines();
+    if !lines.next()?.starts_with("U|") {
+        return None;
+    }
+    let mut tags = HashSet::new();
+    for line in lines.map(str::trim).filter(|l| !l.is_empty()) {
+        if !line.starts_with("Items.") || line.contains(char::is_whitespace) {
+            return None;
+        }
+        tags.insert(line.to_string());
+    }
+    Some(tags)
+}
+
+/// Entries in a downloaded unreleased.txt plus one (so a valid but empty list still counts), 0 when it is not one.
+pub fn count_unreleased(text: &str) -> usize {
+    parse_unreleased(text).map(|t| t.len() + 1).unwrap_or(0)
+}
+
+/// The list WSDS was built with, for before the first download.
+const UNRELEASED_BUILT_IN: &str = include_str!("../unreleased.txt");
+
+/// Unreleased item tags: the last download in `dir` (the server's Saved/WSDS folder), else the built-in list.
+pub fn unreleased(dir: &Path) -> HashSet<String> {
+    fs::read_to_string(dir.join("unreleased.txt"))
+        .ok()
+        .and_then(|t| parse_unreleased(&t))
+        .or_else(|| parse_unreleased(UNRELEASED_BUILT_IN))
+        .unwrap_or_default()
+}
+
+fn unreleased_url() -> String {
+    std::env::var("WSDS_UNRELEASED_URL").ok().filter(|u| !u.trim().is_empty()).unwrap_or_else(|| "https://wsdsmaps.com/data/unreleased.txt".into())
+}
+
 fn world_url() -> String {
     std::env::var("WSDS_WORLD_URL").ok().filter(|u| !u.trim().is_empty()).unwrap_or_else(|| "https://wsdsmaps.com/data/world.txt".into())
 }
@@ -112,6 +153,16 @@ pub fn run(sink: Sink, s: Shared) {
             next: 0,
             failing: false,
         },
+        DataFile {
+            url: unreleased_url,
+            file: "unreleased.txt",
+            count: count_unreleased,
+            reload: "",
+            updated: "List of unreleased items updated from wsdsmaps.com: Give items hides them unless Settings > Advanced > Show unreleased content is on.",
+            missing: "the list of unreleased items|Give items uses the list WSDS came with",
+            next: 0,
+            failing: false,
+        },
     ];
     loop {
         let now = now_secs();
@@ -136,7 +187,9 @@ pub fn run(sink: Sink, s: Shared) {
                     } else {
                         if fs::read_to_string(&dest).unwrap_or_default() != new && fs::write(&dest, &new).is_ok() {
                             info(&sink, &s, &f.updated.replace("{n}", &n.to_string()));
-                            s.inner.lock().unwrap().queue.push_back(f.reload.into());
+                            if !f.reload.is_empty() {
+                                s.inner.lock().unwrap().queue.push_back(f.reload.into());
+                            }
                         }
                         f.failing = false;
                         f.next = now + EVERY;
@@ -168,6 +221,24 @@ mod tests {
         assert_eq!(count_points("<html>Not found</html>"), 0);
         assert_eq!(count_points("P|0|1|2|3|BP_A\n"), 0);
         assert_eq!(count_points(""), 0);
+    }
+
+    #[test]
+    fn reads_unreleased_lists_only() {
+        let ok = "U|2026-12-10|2
+Items.FamiliarAstriel
+Items.Staff_Expert
+";
+        assert_eq!(count_unreleased(ok), 3);
+        assert!(parse_unreleased(ok).unwrap().contains("Items.Staff_Expert"));
+        assert_eq!(count_unreleased("U|2026-12-10|0
+"), 1);
+        assert_eq!(count_unreleased("<html>Not found</html>"), 0);
+        assert_eq!(count_unreleased("U|x|1
+<html>
+"), 0);
+        assert_eq!(count_unreleased(""), 0);
+        assert!(parse_unreleased(UNRELEASED_BUILT_IN).is_some());
     }
 
     #[test]

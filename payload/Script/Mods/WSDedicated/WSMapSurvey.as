@@ -332,7 +332,101 @@ class UWSMapSurveySubsystem : UScriptWorldSubsystem
             NoteGather(A, A.LootComponent);
         }
         Loaded += CollectSpawners();
+        CollectPlacedItems();
         return Loaded;
+    }
+
+    // Items that are in the world without a loot string (for the wiki's "can you get it" check): pickups placed in
+    // the level, vendors' stock and chests that start filled.
+    //     [WSDS-PICKUP] <actorName>|<x>|<y>|<z>|<item tag>|<amount>
+    //     [WSDS-VENDOR] <actorName>|<x>|<y>|<z>|<item tag>~<cost>~<amount>,...
+    //     [WSDS-CHESTINV] <actorName>|<item tag>~<amount>,...
+    //     [WSDS-BREAKABLE] <actorName>|<x>|<y>|<z>|<class>|<loot string>   (crates, pots and barrels that drop loot)
+    private TSet<FString> SeenPlaced;
+
+    private FString JoinParts(const TArray<FString>& Parts) const
+    {
+        FString Out;
+        for (int i = 0; i < Parts.Num(); i++)
+            Out += (i > 0 ? "," : "") + Parts[i];
+        return Out;
+    }
+
+    private void CollectPlacedItems()
+    {
+        TArray<AItemPickup> Pickups;
+        GetAllActorsOfClass(Pickups);
+        for (AItemPickup P : Pickups)
+        {
+            const FString ActorName = P.GetName().ToString();
+            if (SeenPlaced.Contains(ActorName))
+                continue;
+            FString Tag = P.ItemTag.ToString();
+            int Amount = 1;
+            if (P.ItemStack != nullptr)
+            {
+                Tag = P.ItemStack.GetItemTag().ToString();
+                Amount = P.ItemStack.GetStackSize();
+            }
+            if (Tag.IsEmpty() || Tag == "None")
+                continue;
+            SeenPlaced.Add(ActorName);
+            const FVector L = P.GetActorLocation();
+            Log(n"WSDS", f"[WSDS-PICKUP] {ActorName}|{int(L.X)}|{int(L.Y)}|{int(L.Z)}|{Tag}|{Amount}");
+        }
+        TArray<ANPCVendor> Vendors;
+        GetAllActorsOfClass(Vendors);
+        for (ANPCVendor V : Vendors)
+        {
+            const FString ActorName = V.GetName().ToString();
+            if (SeenPlaced.Contains(ActorName))
+                continue;
+            SeenPlaced.Add(ActorName);
+            TArray<FString> Parts;
+            for (const FVendorItemDescriptor& D : V.VendorItems)
+            {
+                if (D.Item != nullptr)
+                    Parts.Add(f"{D.Item.ItemTag.ToString()}~{D.Cost}~{D.Ammount}");
+            }
+            const FVector L = V.GetActorLocation();
+            Log(n"WSDS", f"[WSDS-VENDOR] {ActorName}|{int(L.X)}|{int(L.Y)}|{int(L.Z)}|{JoinParts(Parts)}");
+        }
+        TArray<ADestructableContainer> Breakables;
+        GetAllActorsOfClass(Breakables);
+        for (ADestructableContainer B : Breakables)
+        {
+            const FString ActorName = B.GetName().ToString();
+            if (SeenPlaced.Contains(ActorName))
+                continue;
+            SeenPlaced.Add(ActorName);
+            const FString Loot = WSWorldLoot::EncodeLoot(B.LootComponent);
+            if (!Loot.IsEmpty())
+                WSWorldLoot::TablesOf(Loot, SeenTables);
+            const FVector L = B.GetActorLocation();
+            Log(n"WSDS", f"[WSDS-BREAKABLE] {ActorName}|{int(L.X)}|{int(L.Y)}|{int(L.Z)}|{B.Class.GetName().ToString()}|{Loot}");
+        }
+        TArray<AWorldChestActor> Chests;
+        GetAllActorsOfClass(Chests);
+        for (AWorldChestActor C : Chests)
+        {
+            const FString Key = "inv:" + C.GetName().ToString();
+            if (SeenPlaced.Contains(Key))
+                continue;
+            UInventoryComponent Inv = UInventoryComponent::Get(C);
+            if (Inv == nullptr)
+                continue;
+            TArray<FString> Parts;
+            for (int Slot = 0; Slot < Inv.GetCapacity(); Slot++)
+            {
+                UItemStack S = Inv.GetItemStackAtSlot(Slot);
+                if (S != nullptr)
+                    Parts.Add(f"{S.GetItemTag().ToString()}~{S.GetStackSize()}");
+            }
+            if (Parts.Num() == 0)
+                continue;
+            SeenPlaced.Add(Key);
+            Log(n"WSDS", f"[WSDS-CHESTINV] {C.GetName().ToString()}|{JoinParts(Parts)}");
+        }
     }
 
     private void Note(const FString& Kind, AActor A)
